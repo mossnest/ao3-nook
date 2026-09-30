@@ -1,0 +1,435 @@
+//! `index`: reads the listed folders and brings the database in line with the HTML files.
+
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use rusqlite::Connection;
+use sha2::{Digest, Sha256};
+use tracing::{info, warn};
+
+use crate::database;
+use crate::parser;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Summary {
+    pub added: usize,
+    pub updated: usize,
+    pub unchanged: usize,
+    pub removed: usize,
+    /// Files that could not be read or parsed, or that repeat another file's work.
+    pub skipped: usize,
+}
+
+/// Everything is written in one transaction, so a run that fails changes nothing.
+pub fn index(conn: &mut Connection, dirs: &[PathBuf]) -> Result<Summary> {
+    for dir in dirs {
+        ensure!(dir.is_dir(), "folder does not exist: {}", dir.display());
+    }
+    let files = html_files(dirs)?;
+
+    let tx = conn.transaction()?;
+    let mut summary = Summary::default();
+    let mut seen_ids = HashSet::new();
+    for path in &files {
+        index_file(&tx, path, &mut seen_ids, &mut summary)?;
+    }
+
+    let present: HashSet<String> = files.iter().map(|path| path_str(path)).collect();
+    for (title, path) in database::delete_works_not_in(&tx, &present)? {
+        info!("Removed: {title} ({path})");
+        summary.removed += 1;
+    }
+    database::delete_unused_tags(&tx)?;
+    tx.commit()?;
+
+    info!(
+        "Done: {} added, {} updated, {} unchanged, {} removed, {} skipped",
+        summary.added, summary.updated, summary.unchanged, summary.removed, summary.skipped
+    );
+    Ok(summary)
+}
+
+fn index_file(
+    tx: &Connection,
+    path: &Path,
+    seen_ids: &mut HashSet<i64>,
+    summary: &mut Summary,
+) -> Result<()> {
+    let path_str = path_str(path);
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            warn!("Skipped {path_str}: {error}");
+            summary.skipped += 1;
+            return Ok(());
+        }
+    };
+    let content_hash = sha256_hex(&bytes);
+
+    if let Some(stored) = database::stored_work_at_path(tx, &path_str)?
+        && stored.content_hash == content_hash
+    {
+        seen_ids.insert(stored.ao3_id);
+        summary.unchanged += 1;
+        return Ok(());
+    }
+
+    let work = match std::str::from_utf8(&bytes)
+        .context("not UTF-8")
+        .and_then(parser::parse)
+    {
+        Ok(work) => work,
+        Err(error) => {
+            warn!("Skipped {path_str}: {error:#}");
+            summary.skipped += 1;
+            return Ok(());
+        }
+    };
+    // The earlier path wins, so the result is the same on every run.
+    if !seen_ids.insert(work.ao3_id) {
+        warn!(
+            "Skipped {path_str}: work {} is already indexed from another file",
+            work.ao3_id
+        );
+        summary.skipped += 1;
+        return Ok(());
+    }
+
+    database::delete_other_work_at_path(tx, &path_str, work.ao3_id)?;
+    if database::upsert_work(tx, &path_str, &content_hash, &work)? {
+        info!("Added: {} ({path_str})", work.title);
+        summary.added += 1;
+    } else {
+        info!("Updated: {} ({path_str})", work.title);
+        summary.updated += 1;
+    }
+    Ok(())
+}
+
+/// Every `.html` / `.htm` file under the folders, sorted, without duplicates.
+/// Symlinks are not followed.
+fn html_files(dirs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        collect_html_files(dir, &mut files)?;
+    }
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+fn collect_html_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            collect_html_files(&path, files)?;
+        } else if kind.is_file() && is_html(&path) {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn is_html(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+
+fn path_str(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::{TempDir, tempdir};
+
+    const BASIC: &str = include_str!("../tests/fixtures/html/basic.html");
+    const PLURALS_WIP: &str = include_str!("../tests/fixtures/html/plurals_wip.html");
+    const ANONYMOUS: &str = include_str!("../tests/fixtures/html/anonymous.html");
+
+    /// A temp folder with a `library` folder to index and a database.
+    struct Setup {
+        _tmp: TempDir,
+        library: PathBuf,
+        conn: Connection,
+    }
+
+    fn setup() -> Setup {
+        let tmp = tempdir().unwrap();
+        let library = tmp.path().join("library");
+        fs::create_dir(&library).unwrap();
+        let conn = database::open(&tmp.path().join("nook.sqlite")).unwrap();
+        Setup {
+            _tmp: tmp,
+            library,
+            conn,
+        }
+    }
+
+    impl Setup {
+        fn write(&self, name: &str, html: &str) {
+            let path = self.library.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, html).unwrap();
+        }
+
+        fn index(&mut self) -> Summary {
+            index(&mut self.conn, std::slice::from_ref(&self.library)).unwrap()
+        }
+
+        fn count(&self, table: &str) -> i64 {
+            self.conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap()
+        }
+
+        fn tag_names(&self, kind: &str) -> Vec<String> {
+            let mut stmt = self
+                .conn
+                .prepare("SELECT name FROM tags WHERE type = ?1 ORDER BY name")
+                .unwrap();
+            stmt.query_map([kind], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        }
+
+        fn path_of(&self, ao3_id: i64) -> String {
+            self.conn
+                .query_row(
+                    "SELECT path FROM works WHERE ao3_id = ?1",
+                    [ao3_id],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        }
+    }
+
+    #[test]
+    fn imports_then_finds_nothing_new() {
+        let mut s = setup();
+        s.write("basic.html", BASIC);
+        s.write("anonymous.html", ANONYMOUS);
+
+        let first = s.index();
+        assert_eq!((first.added, first.unchanged), (2, 0));
+        assert_eq!(s.count("works"), 2);
+
+        let again = s.index();
+        assert_eq!(
+            again,
+            Summary {
+                unchanged: 2,
+                ..Summary::default()
+            }
+        );
+    }
+
+    #[test]
+    fn stores_the_details_and_tags() {
+        let mut s = setup();
+        s.write("basic.html", BASIC);
+        s.index();
+
+        let (title, author, words): (String, String, i64) = s
+            .conn
+            .query_row("SELECT title, author, words FROM works", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(title, "Example One-Shot");
+        assert_eq!(author, "ExampleAuthor");
+        assert_eq!(words, 500);
+        assert_eq!(s.tag_names("author"), ["ExampleAuthor"]);
+        assert_eq!(s.tag_names("fandom"), ["Example Fandom"]);
+        assert_eq!(s.tag_names("character"), ["Character A", "Character B"]);
+    }
+
+    #[test]
+    fn a_moved_file_keeps_its_work_id() {
+        let mut s = setup();
+        s.write("a.html", BASIC);
+        s.index();
+        let id_before: i64 = s
+            .conn
+            .query_row("SELECT id FROM works", [], |row| row.get(0))
+            .unwrap();
+
+        fs::rename(s.library.join("a.html"), s.library.join("b.html")).unwrap();
+        let summary = s.index();
+
+        assert_eq!((summary.updated, summary.removed), (1, 0));
+        assert_eq!(s.count("works"), 1);
+        let id_after: i64 = s
+            .conn
+            .query_row("SELECT id FROM works", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(id_after, id_before);
+        assert!(s.path_of(100001).ends_with("b.html"));
+    }
+
+    #[test]
+    fn a_changed_file_is_read_again() {
+        let mut s = setup();
+        s.write("a.html", BASIC);
+        s.index();
+
+        s.write(
+            "a.html",
+            &BASIC.replace("Example One-Shot", "Renamed One-Shot"),
+        );
+        let summary = s.index();
+
+        assert_eq!((summary.updated, summary.unchanged), (1, 0));
+        let title: String = s
+            .conn
+            .query_row("SELECT title FROM works", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "Renamed One-Shot");
+    }
+
+    #[test]
+    fn a_removed_file_removes_its_work_and_unused_tags() {
+        let mut s = setup();
+        s.write("basic.html", BASIC);
+        s.write("wip.html", PLURALS_WIP);
+        s.index();
+        assert_eq!(s.tag_names("fandom").len(), 3);
+
+        fs::remove_file(s.library.join("wip.html")).unwrap();
+        let summary = s.index();
+
+        assert_eq!(summary.removed, 1);
+        assert_eq!(s.count("works"), 1);
+        assert_eq!(s.tag_names("fandom"), ["Example Fandom"]);
+        assert_eq!(s.tag_names("author"), ["ExampleAuthor"]);
+        // Nothing points at the deleted work any more.
+        let orphans: i64 = s
+            .conn
+            .query_row(
+                "SELECT COUNT(*) FROM work_tags WHERE work_id NOT IN (SELECT id FROM works)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(orphans, 0);
+    }
+
+    #[test]
+    fn removing_a_folder_from_the_list_removes_its_works() {
+        let mut s = setup();
+        s.write("basic.html", BASIC);
+        s.index();
+
+        let summary = index(&mut s.conn, &[]).unwrap();
+        assert_eq!(summary.removed, 1);
+        assert_eq!(s.count("works"), 0);
+        assert_eq!(s.count("tags"), 0);
+    }
+
+    #[test]
+    fn a_different_work_saved_over_a_path_replaces_the_old_one() {
+        let mut s = setup();
+        s.write("a.html", BASIC);
+        s.index();
+
+        s.write("a.html", ANONYMOUS);
+        let summary = s.index();
+
+        assert_eq!(summary.added, 1);
+        assert_eq!(s.count("works"), 1);
+        assert!(s.path_of(100003).ends_with("a.html"));
+    }
+
+    #[test]
+    fn of_two_files_for_one_work_the_first_path_wins_every_time() {
+        let mut s = setup();
+        s.write("b.html", BASIC);
+        s.write("a.html", BASIC);
+
+        for _ in 0..3 {
+            let summary = s.index();
+            assert_eq!(s.count("works"), 1);
+            assert!(s.path_of(100001).ends_with("a.html"));
+            assert_eq!(summary.skipped, 1);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_parsed_is_skipped_and_kept() {
+        let mut s = setup();
+        s.write("basic.html", BASIC);
+        s.index();
+
+        // Same path, now broken: the old work stays, and the run carries on.
+        s.write(
+            "basic.html",
+            "<html><body>not an AO3 download</body></html>",
+        );
+        s.write("anonymous.html", ANONYMOUS);
+        let summary = s.index();
+
+        assert_eq!((summary.added, summary.skipped, summary.removed), (1, 1, 0));
+        assert_eq!(s.count("works"), 2);
+    }
+
+    #[test]
+    fn finds_files_in_subfolders_and_ignores_other_files() {
+        let mut s = setup();
+        s.write("deep/er/basic.HTML", BASIC);
+        s.write("wip.htm", PLURALS_WIP);
+        s.write("notes.txt", ANONYMOUS);
+
+        assert_eq!(s.index().added, 2);
+    }
+
+    #[test]
+    fn symlinks_are_not_followed() {
+        let mut s = setup();
+        let outside = s._tmp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("basic.html"), BASIC).unwrap();
+        std::os::unix::fs::symlink(&outside, s.library.join("linked-folder")).unwrap();
+        std::os::unix::fs::symlink(outside.join("basic.html"), s.library.join("linked.html"))
+            .unwrap();
+
+        assert_eq!(s.index(), Summary::default());
+    }
+
+    #[test]
+    fn overlapping_folders_index_each_file_once() {
+        let mut s = setup();
+        s.write("sub/basic.html", BASIC);
+
+        let dirs = [s.library.clone(), s.library.join("sub")];
+        let summary = index(&mut s.conn, &dirs).unwrap();
+        assert_eq!((summary.added, summary.skipped), (1, 0));
+    }
+
+    #[test]
+    fn a_missing_folder_stops_the_run_before_changing_anything() {
+        let mut s = setup();
+        s.write("basic.html", BASIC);
+        s.index();
+
+        let dirs = [s.library.clone(), s.library.join("gone")];
+        assert!(index(&mut s.conn, &dirs).is_err());
+        assert_eq!(s.count("works"), 1);
+    }
+}

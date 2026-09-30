@@ -54,7 +54,7 @@ Rust, edition 2024.
 | SQLite | `rusqlite` (`bundled`) |
 | HTML parsing | `scraper` |
 | HTML pages | `maud` |
-| HTTP | `axum` + `tokio` + `tower-http` |
+| HTTP | `axum` + `tokio` |
 | Errors | `anyhow` |
 | Logging | `tracing` + `tracing-subscriber` |
 
@@ -62,7 +62,7 @@ Building needs a C compiler, because SQLite is compiled in.
 
 Keep the modules flat: CLI, paths, config, parser, indexer, database, reader, server. No plugins, no "any media type" layer, no repository layer.
 
-The web UI is plain server-rendered HTML, CSS, and JS. No frontend framework, and no JSON API to build first.
+The web UI is plain server-rendered HTML, CSS, and JS. No frontend framework, and no JSON API to build first. `static/style.css` and `static/settings.js` are compiled into the binary (`include_str!`), so there is nothing to install next to it.
 
 ## CLI
 
@@ -133,7 +133,7 @@ works      id, ao3_id (unique), path (unique), content_hash,
            language, words, chapters, series, collections, author_notes,
            added_at
 tags       id, type, name           (type + name unique)
-work_tags  work_id, tag_id
+work_tags  work_id, tag_id          (primary key; also indexed by tag_id)
 ```
 
 - `works.id` is our own number, and `/works/<id>` uses it. It is `AUTOINCREMENT`, so a number is never reused. An old bookmark gets a 404, never a different work.
@@ -197,21 +197,21 @@ GET  /characters  /character/<id>  /tags  /tag/<id>
 
 On each request, open the file and take the `#chapters` element, or `body` if there is none. Insert it into the page unchanged. Do not store a copy. If the file is gone, return 404.
 
-The page shows title, author, short stats, then summary and tags, with links to the original file and to AO3.
+The page shows title, author, short stats, then summary and tags, with links to the original file and to AO3. Authors, fandoms, relationships, and characters link to their tag pages.
 
-Appearance is one setting for the whole site, opened from the header:
+Appearance is one setting for the whole site, opened from the header (`Aa`):
 
-- Theme: Default, Paper, Sepia, Dark
-- Text size, width, and line spacing: three steps each
+- Theme: Paper (default), White, Sepia, AO3, Night
+- Text size, width, and spacing: three steps each
 
-It is stored in the browser (`localStorage`).
+It is stored in the browser (`localStorage`). The saved theme is applied by `settings.js` in `<head>`, before the page is drawn.
 
 ### Safety
 
 The files are your own, but treat their contents as untrusted.
 
 - Pages are built with `maud`, which escapes text automatically. Titles, tags, and other text from the files are always passed through it, never glued into HTML by hand.
-- The reader page is sent with a Content-Security-Policy that stops scripts, embeds, `<base>`, forms, and frames: `script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'`. So the app's own JS must be in separate files, never inline.
+- Every page is sent with a Content-Security-Policy that stops inline scripts, embeds, `<base>`, frames, and forms that post elsewhere: `script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'`. So the app's own JS must be in separate files, never inline. (`form-action 'self'` and not `'none'`, because the app's own search and sort forms need it.)
 - `/raw/<id>` sends the file unchanged with `Content-Security-Policy: sandbox`, so scripts in it cannot run as part of the app.
 
 ## Out of scope
@@ -229,13 +229,13 @@ Downloader, AO3 API, images as first-class objects, EPUB/TXT input, tag aliases,
 
 ## Tests
 
-Unit tests for the parser, indexer, database, and reader, using made-up AO3-style HTML. Add a small HTTP check of the main routes once the server exists.
+Unit tests for the parser, indexer, database, and reader, using made-up AO3-style HTML. A small HTTP check covers the main routes, the security header, escaping, and 404s.
 
 Also try the parser by hand on a few real downloads. Do not commit them.
 
 ## Build order
 
-1. CLI, paths, config, schema v1
+1. CLI, paths, config, schema
 2. `index` and parser, with test fixtures
 3. Shelf UI: search, browse, random, `/raw/<id>`
 4. Reader on `/works/<id>` and appearance settings
