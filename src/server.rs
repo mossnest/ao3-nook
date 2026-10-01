@@ -438,6 +438,8 @@ mod tests {
         let (status, _, body) = get(&shelf.app, "/works/2").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("Character A made tea"), "{body}");
+        assert!(body.contains("Additional Tags"), "{body}");
+        assert!(body.contains(">Fluff</a>"), "{body}");
         assert!(
             body.contains(&format!(r#"href="/fandom/{}""#, shelf.fandom_id)),
             "{body}"

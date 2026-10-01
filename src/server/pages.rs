@@ -15,13 +15,14 @@ const THEMES: [(&str, &str); 5] = [
 ];
 
 /// The tag lists shown above a work, in order.
-const WORK_TAG_GROUPS: [(&str, TagKind); 6] = [
+const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
     ("Rating", TagKind::Rating),
     ("Warnings", TagKind::Warning),
     ("Categories", TagKind::Category),
     ("Fandoms", TagKind::Fandom),
     ("Relationships", TagKind::Relationship),
     ("Characters", TagKind::Character),
+    ("Additional Tags", TagKind::Additional),
 ];
 
 fn layout(title: &str, body_class: &str, content: Markup) -> Markup {
@@ -31,14 +32,14 @@ fn layout(title: &str, body_class: &str, content: Markup) -> Markup {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
-                title { (title) " · ao3-nook" }
+                title { (title) " · AO3-Nook" }
                 link rel="stylesheet" href="/static/style.css";
                 // Loaded before the page is drawn so the saved theme does not flash.
                 script src="/static/settings.js" {}
             }
             body class=(body_class) {
                 header class="site-header" {
-                    a class="brand" href="/" { "ao3-nook" }
+                    a class="brand" href="/" { "AO3-Nook" }
                     nav {
                         a href="/works" { "Works" }
                         @for section in SECTIONS {
