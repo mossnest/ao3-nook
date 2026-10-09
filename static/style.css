@@ -250,6 +250,14 @@ dl.work-tags dd { margin: 0; }
 .reader-content pre { white-space: pre-wrap; }
 .reader-content table { max-width: 100%; }
 
+.work-notes { margin-bottom: 2rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+.work-notes h3 { font-size: 1rem; color: var(--muted); margin-bottom: 0.25rem; }
+
+.chapter-list { margin: 1rem 0; font-family: system-ui, sans-serif; }
+.chapter-list summary { cursor: pointer; color: var(--muted); }
+.chapter-list ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
+.back-to-top { margin-top: 2rem; text-align: center; font-family: system-ui, sans-serif; font-size: 0.9rem; }
+
 @media (max-width: 40rem) {
   .work-header h1 { font-size: 1.6rem; }
 }

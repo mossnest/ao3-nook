@@ -2,8 +2,10 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-use super::{SECTIONS, Section};
-use crate::database::{Dir, TagCount, TagRef, TagSort, Work, WorkItem, WorkSort};
+use super::{SECTIONS, Section, WorkListQuery};
+use crate::database::{
+    Dir, RatingFilter, StatusFilter, TagCount, TagRef, TagSort, Work, WorkItem, WorkSort,
+};
 use crate::parser::TagKind;
 
 const THEMES: [(&str, &str); 5] = [
@@ -111,27 +113,28 @@ pub fn home(count: i64, recent: &[WorkItem]) -> Markup {
     )
 }
 
-pub fn works(works: &[WorkItem], sort: WorkSort, dir: Dir) -> Markup {
+pub fn works(works: &[WorkItem], query: &WorkListQuery) -> Markup {
     layout(
         "Works",
         "",
         html! {
             h1 { "Works" }
-            (work_sort_form(sort, dir, &[]))
+            (work_sort_form(query, &[]))
             (work_list(works))
         },
     )
 }
 
-pub fn search(query: &str, works: &[WorkItem], sort: WorkSort, dir: Dir) -> Markup {
+/// `text` is the search text, trimmed.
+pub fn search(text: &str, works: &[WorkItem], query: &WorkListQuery) -> Markup {
     layout(
         "Search",
         "",
         html! {
             h1 { "Search" }
-            (search_form(query))
-            @if !query.is_empty() {
-                (work_sort_form(sort, dir, &[("q", query)]))
+            (search_form(text))
+            @if !text.is_empty() {
+                (work_sort_form(query, &[("q", text)]))
                 (work_list(works))
             }
         },
@@ -167,8 +170,7 @@ pub fn tag_works(
     section: Section,
     tag: &TagRef,
     works: &[WorkItem],
-    sort: WorkSort,
-    dir: Dir,
+    query: &WorkListQuery,
 ) -> Markup {
     layout(
         &tag.name,
@@ -176,7 +178,7 @@ pub fn tag_works(
         html! {
             p class="crumb" { a href={ "/" (section.plural) } { "← " (section.title) } }
             h1 { (tag.name) }
-            (work_sort_form(sort, dir, &[]))
+            (work_sort_form(query, &[]))
             (work_list(works))
         },
     )
@@ -276,13 +278,24 @@ fn search_form(query: &str) -> Markup {
 }
 
 /// `hidden` keeps the other fields of the page (such as the search text) when sorting.
-fn work_sort_form(sort: WorkSort, dir: Dir, hidden: &[(&str, &str)]) -> Markup {
+fn work_sort_form(query: &WorkListQuery, hidden: &[(&str, &str)]) -> Markup {
+    let sorts = WorkSort::ALL.map(|sort| (sort.as_str(), sort.label()));
     html! {
         form class="sort" method="get" {
             @for (name, value) in hidden {
                 input type="hidden" name=(name) value=(value);
             }
-            (sort_controls(&[("title", "Title"), ("recent", "Recently added")], sort.as_str(), dir))
+            select name="rating" aria-label="Rating" {
+                @for rating in RatingFilter::ALL {
+                    option value=(rating.as_str()) selected[rating == query.rating] { (rating.label()) }
+                }
+            }
+            select name="status" aria-label="Status" {
+                @for status in StatusFilter::ALL {
+                    option value=(status.as_str()) selected[status == query.status] { (status.label()) }
+                }
+            }
+            (sort_controls(&sorts, query.sort.as_str(), query.dir))
         }
     }
 }

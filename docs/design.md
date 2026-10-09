@@ -174,9 +174,10 @@ The homepage has search, random, and a short "recently added" list with a link t
 `/works` is the full shelf. Sorting uses query parameters:
 
 - Tag lists: `sort=name|count`, `dir=asc|desc` (default: name, asc)
-- Work lists and search results: `sort=title|recent`, `dir=asc|desc` (default: title, asc)
+- Work lists and search results: `sort=title|recent|updated|words`, `dir=asc|desc` (default: title, asc)
+- Work lists, search results, and tag pages can also be filtered: `rating=all|general|teen|mature|explicit|notrated` and `status=all|finished|progress` (default: all). `finished` means the chapter count is complete (`3/3`), `progress` is everything else (`3/?`, or no count).
 
-`recent` means most recently added to the shelf, not most recently updated on AO3.
+`recent` means most recently added to the shelf. `updated` means last updated on AO3: the `Updated` date, else the `Completed` date, else `Published`. The parser keeps `Completed` in `updated`, because a finished multi-chapter work shows it where it showed `Updated`.
 
 Search is a simple text match on title, author, summary, and tags. It is case-insensitive for ASCII letters only. `%` and `_` in the query match themselves.
 
@@ -193,6 +194,8 @@ GET  /characters  /character/<id>  /tags  /tag/<id>
 `/works/<id>` is the reader. Search, tags, random, and the shelf all link here. `/raw/<id>` is the original file.
 
 On each request, open the file and take the `#chapters` element, or `body` if there is none. Insert it into the page unchanged. Do not store a copy. If the file is gone, return 404.
+
+The work's Notes (when there are any) go before the text, and its End Notes after it. They are also taken from the file on each request. For a work with two or more chapters, `settings.js` adds a "Chapters" list above the text, linking to each chapter heading, and a "Back to top" link below it.
 
 The page shows title, author, short stats, then summary and tags, with links to the original file and to AO3. Authors, fandoms, relationships, and characters link to their tag pages.
 

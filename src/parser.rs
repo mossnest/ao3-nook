@@ -129,7 +129,10 @@ pub fn parse(html: &str) -> Result<ParsedWork> {
         rating,
         language,
         published: stat(&stats, "Published:").map(str::to_string),
-        updated: stat(&stats, "Updated:").map(str::to_string),
+        // A finished multi-chapter work shows "Completed:" where it showed "Updated:".
+        updated: stat(&stats, "Updated:")
+            .or_else(|| stat(&stats, "Completed:"))
+            .map(str::to_string),
         words: stat(&stats, "Words:").and_then(|words| words.replace(',', "").parse().ok()),
         chapters: stat(&stats, "Chapters:").map(str::to_string),
         series,
@@ -225,10 +228,15 @@ fn ao3_id(source_url: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
-/// The blockquote after a `<p>` that says `label` (`Summary`, `Notes`).
+/// The blockquote after a `<p>` that says `label` (`Summary`, `Notes`, `End Notes`).
+pub fn labeled_block<'a>(scope: ElementRef<'a>, label: &str) -> Option<ElementRef<'a>> {
+    let heading = scope.select(&selector("p")).find(|p| text(*p) == label)?;
+    next_sibling(heading, "blockquote")
+}
+
+/// The text of `labeled_block`, one line per paragraph.
 fn labeled_blockquote(meta: ElementRef, label: &str) -> Option<String> {
-    let heading = meta.select(&selector("p")).find(|p| text(*p) == label)?;
-    let block = next_sibling(heading, "blockquote")?;
+    let block = labeled_block(meta, label)?;
     let lines: Vec<&str> = block
         .text()
         .map(str::trim)
@@ -309,6 +317,16 @@ mod tests {
         assert_eq!(work.chapters.as_deref(), Some("3/?"));
         assert_eq!(work.updated.as_deref(), Some("2026-03-15"));
         assert_eq!(work.words, Some(2660));
+    }
+
+    #[test]
+    fn the_completed_date_of_a_finished_work_is_its_updated_date() {
+        let html = r#"<div id="preface"><a href="https://archiveofourown.org/works/9">w</a>
+            <div class="meta"><h1>T</h1><dl class="tags"><dt>Stats:</dt>
+            <dd>Published: 2026-01-01 Completed: 2026-02-02 Words: 10 Chapters: 2/2</dd></dl></div></div>"#;
+        let work = parse(html).unwrap();
+        assert_eq!(work.published.as_deref(), Some("2026-01-01"));
+        assert_eq!(work.updated.as_deref(), Some("2026-02-02"));
     }
 
     #[test]

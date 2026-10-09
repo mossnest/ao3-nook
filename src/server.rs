@@ -17,7 +17,7 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use tracing::{debug, error, info};
 
-use crate::database::{self, Dir, TagSort, WorkSort};
+use crate::database::{self, Dir, Filter, RatingFilter, StatusFilter, TagSort, WorkSort};
 use crate::parser::TagKind;
 use crate::reader;
 
@@ -82,6 +82,19 @@ struct WorkListQuery {
     sort: WorkSort,
     #[serde(default)]
     dir: Dir,
+    #[serde(default)]
+    rating: RatingFilter,
+    #[serde(default)]
+    status: StatusFilter,
+}
+
+impl WorkListQuery {
+    fn filter(&self) -> Filter {
+        Filter {
+            rating: self.rating,
+            status: self.status,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -197,7 +210,13 @@ async fn read_file(path: &str) -> Result<Option<Vec<u8>>> {
 async fn home(State(state): State<AppState>) -> Result<Markup, AppError> {
     let conn = db(&state);
     let count = database::count_works(&conn)?;
-    let recent = database::list_works(&conn, WorkSort::Recent, Dir::Desc, Some(20))?;
+    let recent = database::list_works(
+        &conn,
+        Filter::default(),
+        WorkSort::Recent,
+        Dir::Desc,
+        Some(20),
+    )?;
     Ok(pages::home(count, &recent))
 }
 
@@ -205,8 +224,8 @@ async fn works(
     State(state): State<AppState>,
     Query(query): Query<WorkListQuery>,
 ) -> Result<Markup, AppError> {
-    let works = database::list_works(&db(&state), query.sort, query.dir, None)?;
-    Ok(pages::works(&works, query.sort, query.dir))
+    let works = database::list_works(&db(&state), query.filter(), query.sort, query.dir, None)?;
+    Ok(pages::works(&works, &query))
 }
 
 async fn search(
@@ -217,9 +236,9 @@ async fn search(
     let works = if text.is_empty() {
         Vec::new()
     } else {
-        database::search_works(&db(&state), text, query.sort, query.dir)?
+        database::search_works(&db(&state), text, query.filter(), query.sort, query.dir)?
     };
-    Ok(pages::search(text, &works, query.sort, query.dir))
+    Ok(pages::search(text, &works, &query))
 }
 
 async fn random(State(state): State<AppState>) -> Result<Response, AppError> {
@@ -250,8 +269,8 @@ async fn tag_works(
     let Some(tag) = tag else {
         return Ok(not_found());
     };
-    let works = database::works_for_tag(&conn, id, query.sort, query.dir)?;
-    Ok(pages::tag_works(section, &tag, &works, query.sort, query.dir).into_response())
+    let works = database::works_for_tag(&conn, id, query.filter(), query.sort, query.dir)?;
+    Ok(pages::tag_works(section, &tag, &works, &query).into_response())
 }
 
 /// The reader.
@@ -306,6 +325,7 @@ mod tests {
 
     const BASIC: &str = include_str!("../tests/fixtures/html/basic.html");
     const ANONYMOUS: &str = include_str!("../tests/fixtures/html/anonymous.html");
+    const PLURALS_WIP: &str = include_str!("../tests/fixtures/html/plurals_wip.html");
 
     struct Shelf {
         dir: TempDir,
@@ -314,14 +334,16 @@ mod tests {
         author_id: i64,
     }
 
-    /// Two indexed works. Files are indexed in name order, so `anonymous.html`
-    /// is work 1 and `basic.html` ("Example One-Shot") is work 2.
+    /// Three indexed works. Files are indexed in name order, so `anonymous.html`
+    /// is work 1, `basic.html` ("Example One-Shot") is work 2, and `plurals_wip.html`
+    /// (Teen rating, unfinished, the longest) is work 3.
     fn shelf() -> Shelf {
         let dir = tempdir().unwrap();
         let library = dir.path().join("library");
         fs::create_dir(&library).unwrap();
         fs::write(library.join("basic.html"), BASIC).unwrap();
         fs::write(library.join("anonymous.html"), ANONYMOUS).unwrap();
+        fs::write(library.join("plurals_wip.html"), PLURALS_WIP).unwrap();
 
         let mut conn = database::open(&dir.path().join("nook.sqlite")).unwrap();
         indexer::index(&mut conn, &[library]).unwrap();
@@ -351,7 +373,7 @@ mod tests {
         let shelf = shelf();
         let (status, _, body) = get(&shelf.app, "/").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("2 works on the shelf"), "{body}");
+        assert!(body.contains("3 works on the shelf"), "{body}");
         assert!(
             body.contains(r#"<a href="/works/2">Example One-Shot</a>"#),
             "{body}"
@@ -386,6 +408,69 @@ mod tests {
         assert!(one_is_first(&body));
         let (_, _, body) = get(&shelf.app, "/works?sort=recent&dir=desc").await;
         assert!(!one_is_first(&body));
+    }
+
+    /// The work links on a page, such as `[3, 1, 2]`.
+    fn work_ids(body: &str) -> Vec<u32> {
+        body.split(r#"<a href="/works/"#)
+            .skip(1)
+            .map(|rest| rest.split('"').next().unwrap().parse().unwrap())
+            .collect()
+    }
+
+    async fn ids_at(app: &Router, uri: &str) -> Vec<u32> {
+        let (status, _, body) = get(app, uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        work_ids(&body)
+    }
+
+    #[tokio::test]
+    async fn filters_and_sorts_the_work_lists() {
+        let shelf = shelf();
+        let ids = |uri| ids_at(&shelf.app, uri);
+
+        assert_eq!(ids("/works?rating=teen").await, [3]);
+        assert_eq!(ids("/works?rating=general").await, [1, 2]);
+        assert_eq!(ids("/works?rating=explicit").await, Vec::<u32>::new());
+        assert_eq!(ids("/works?status=progress").await, [3]);
+        assert_eq!(ids("/works?status=finished").await, [1, 2]);
+        assert_eq!(
+            ids("/works?status=finished&rating=teen").await,
+            Vec::<u32>::new()
+        );
+        assert_eq!(ids("/works?sort=words&dir=desc").await, [3, 1, 2]);
+        assert_eq!(ids("/works?sort=words&dir=asc").await, [2, 1, 3]);
+        // The search and the tag page take the same options.
+        assert_eq!(ids("/search?q=example&status=progress").await, [3]);
+        let fandom = format!("/fandom/{}?status=progress", shelf.fandom_id);
+        assert_eq!(ids(&fandom).await, Vec::<u32>::new());
+    }
+
+    #[tokio::test]
+    async fn the_sort_form_keeps_the_chosen_options() {
+        let shelf = shelf();
+        let (_, _, body) = get(
+            &shelf.app,
+            "/search?q=example&rating=teen&sort=words&dir=desc",
+        )
+        .await;
+        assert!(body.contains(r#"<option value="teen" selected>"#), "{body}");
+        assert!(
+            body.contains(r#"<option value="words" selected>"#),
+            "{body}"
+        );
+        assert!(body.contains(r#"<option value="desc" selected>"#), "{body}");
+        assert!(
+            body.contains(r#"<input type="hidden" name="q" value="example">"#),
+            "{body}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unknown_filter_value_is_a_bad_request() {
+        let shelf = shelf();
+        let (status, _, _) = get(&shelf.app, "/works?rating=bogus").await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
@@ -479,7 +564,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SEE_OTHER);
         let location = response.headers()[header::LOCATION].to_str().unwrap();
         assert!(
-            location == "/works/1" || location == "/works/2",
+            ["/works/1", "/works/2", "/works/3"].contains(&location),
             "{location}"
         );
     }
