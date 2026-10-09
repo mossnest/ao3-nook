@@ -24,7 +24,7 @@ If not, skip it.
 
 - **Works offline.** No AO3, cloud, or network is needed to run.
 - **Your HTML files are the truth.** The app never copies them. The reader opens the original file every time.
-- **The database is a cache.** Delete it, run `index`, and everything is back.
+- **The database is a cache.** Run `reset`, then `index`, and everything is back.
 - **Reading and finding are separate.** The work page is for reading. The shelf pages are for finding.
 - **Small first.** Build indexing, search, browse, random, and the reader. Do not build for formats or services we do not have.
 
@@ -69,22 +69,19 @@ The web UI is plain server-rendered HTML, CSS, and JS. No frontend framework, an
 ```text
 ao3-nook [-v|--verbose] <command>
 
-add <DIR>...
-remove <DIR>...
-index
-serve [--host HOST] [--port PORT]
+add <DIR>...      add folders to config.toml (skips ones already listed)
+remove <DIR>...   remove folders from config.toml; their works leave at the next index
+index             read the listed folders and update the database
+serve [--host HOST] [--port PORT]    start the web UI (default 127.0.0.1:8000)
+info              show the config, the paths, and the listed folders (creates nothing)
+reset             delete the database
 ```
 
-| Command | Does |
-| --- | --- |
-| `add` | Add folders to the list in `config.toml`. Skips folders already listed. |
-| `remove` | Remove folders from that list. Their works leave the shelf at the next `index`. |
-| `index` | Read the listed folders and update the database. Takes no paths. |
-| `serve` | Start the web UI. `--host` and `--port` override the config (default `127.0.0.1:8000`). |
-
-`-v` / `--verbose` turns on `debug` logging. The default is `info`. Each web request is logged only at `debug`.
-
-`add` and `remove` only edit the config. Log level and paths are not flags. Tests point the data and config folders elsewhere with `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
+- `-v` / `--verbose` turns on `debug` logging. The default is `info`. Each web request is logged only at `debug`.
+- `add` and `remove` only edit the config. `index` takes no paths.
+- `info` marks a missing config or database as "not created yet" and a listed folder that is gone as "(missing)". It does not open the database.
+- `reset` is for when the database is unusable or you want a fresh start. It deletes `nook.sqlite` and the WAL files beside it, and never touches the config or your HTML files, so `reset` then `index` rebuilds everything. Stop `serve` first. Works get new ids.
+- Log level and paths are not flags. Tests point the data and config folders elsewhere with `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
 
 ```bash
 ao3-nook add ~/Downloads/AO3
@@ -141,7 +138,7 @@ work_tags  work_id, tag_id          (primary key; also indexed by tag_id)
 - `added_at` is set once, when the work is first added.
 - `author` is the text as shown, including pseuds such as `PseudName (AccountName)`. Series, collections, chapters (such as `3/?`), and dates are plain text. `words` is a number.
 - Both `index` and `serve` create the database if it is missing.
-- The schema version is kept in `PRAGMA user_version`. There are no migrations. If the version does not match, the program stops and tells the user to delete `nook.sqlite*` (this includes the WAL files) and run `index` again.
+- The schema version is kept in `PRAGMA user_version`. There are no migrations. If the version does not match, the program stops and tells the user to run `reset` and then `index`.
 
 Settings on every connection:
 

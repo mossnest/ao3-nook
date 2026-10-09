@@ -10,8 +10,8 @@ use serde::Deserialize;
 
 use crate::parser::{ParsedWork, TagKind};
 
-/// Bump when `SCHEMA` changes. There are no migrations: the user deletes the
-/// database and runs `index` again.
+/// Bump when `SCHEMA` changes. There are no migrations: the user runs `reset`
+/// and then `index` again.
 const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
@@ -73,8 +73,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         SCHEMA_VERSION => {}
         _ => bail!(
             "{} has schema version {version}, but this program expects {SCHEMA_VERSION}. \
-             Delete {}* and run `ao3-nook index` again.",
-            path.display(),
+             Run `ao3-nook reset`, then `ao3-nook index`.",
             path.display(),
         ),
     }
@@ -594,7 +593,7 @@ mod tests {
 
         let message = open(&path).unwrap_err().to_string();
         assert!(message.contains("schema version 99"), "{message}");
-        assert!(message.contains("Delete"), "{message}");
+        assert!(message.contains("ao3-nook reset"), "{message}");
     }
 
     #[test]

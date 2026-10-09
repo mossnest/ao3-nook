@@ -1,6 +1,7 @@
 mod config;
 mod database;
 mod indexer;
+mod maintenance;
 mod parser;
 mod paths;
 mod reader;
@@ -42,6 +43,11 @@ enum Command {
     },
     /// Read the listed folders and update the database
     Index,
+    /// Show the config, the paths, and the listed folders
+    Info,
+    /// Delete the database (not the config or your HTML files).
+    /// Stop `serve` first. Run `index` afterwards.
+    Reset,
     /// Start the web UI
     Serve {
         /// Address to listen on (default: config, else 127.0.0.1)
@@ -100,6 +106,15 @@ fn main() -> Result<()> {
             indexer::index(&mut conn, &config.dirs)?;
             Ok(())
         }
+        Command::Info => {
+            let config = Config::load(&config_path)?;
+            print!(
+                "{}",
+                maintenance::info(&config_path, &config, &paths::db_path()?)
+            );
+            Ok(())
+        }
+        Command::Reset => maintenance::reset(&paths::db_path()?),
         Command::Serve { host, port } => {
             let config = Config::load(&config_path)?;
             let conn = database::open(&paths::db_path()?)?;
