@@ -48,6 +48,7 @@ fn layout(title: &str, body_class: &str, content: Markup) -> Markup {
                             a href={ "/" (section.plural) } { (section.title) }
                         }
                         a href="/random" { "Random" }
+                        a href="/manage" { "Manage" }
                     }
                     (appearance())
                 }
@@ -95,6 +96,93 @@ pub fn message(text: &str) -> Markup {
     layout("Message", "", html! { p class="empty" { (text) } })
 }
 
+pub fn no_works() -> Markup {
+    layout(
+        "Message",
+        "",
+        html! {
+            p class="empty" {
+                "No works yet. Add folders from "
+                a href="/manage" { "Manage" }
+                "."
+            }
+        },
+    )
+}
+
+pub struct ListedFolder {
+    pub path: String,
+    pub missing: bool,
+}
+
+/// The library folders, an index button, and the paths and counts from `info`.
+pub fn manage(
+    folders: &[ListedFolder],
+    facts: &[(String, String)],
+    notice: Option<&str>,
+    indexing: bool,
+) -> Markup {
+    layout(
+        "Manage",
+        "",
+        html! {
+            div class="manage" {
+                h1 { "Manage" }
+                @if let Some(notice) = notice {
+                    p class="notice" { (notice) }
+                }
+                section {
+                    h2 { "Folders" }
+                    p class="note" { "Index reads these folders. Removing one takes its works out of the shelf the next time you index. The files stay where they are." }
+                    @if folders.is_empty() {
+                        p class="note" { "No folders yet." }
+                    } @else {
+                        ul class="folders" {
+                            @for folder in folders {
+                                li {
+                                    span class="path" { (folder.path) }
+                                    @if folder.missing { span class="muted" { "(missing)" } }
+                                    form method="post" action="/manage/remove" {
+                                        input type="hidden" name="dir" value=(folder.path);
+                                        button type="submit" { "Remove" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    form class="add" method="post" action="/manage/add" {
+                        input type="text" name="dir" required placeholder="Full path to a folder" autocomplete="off" spellcheck="false" aria-label="Folder path";
+                        button type="submit" { "Add" }
+                    }
+                }
+                section {
+                    h2 { "Index" }
+                    p class="note" { "Read the folders and update the shelf. With no folders, this clears the shelf." }
+                    form class="index" method="post" action="/manage/index" {
+                        button type="submit" disabled[indexing] {
+                            @if indexing { "Indexing…" } @else { "Index" }
+                        }
+                    }
+                }
+                section {
+                    h2 { "Info" }
+                    dl class="facts" {
+                        @for (label, value) in facts {
+                            dt { (label) }
+                            dd { (value) }
+                        }
+                    }
+                    p class="note" {
+                        "To clear the database, stop this server and run "
+                        code { "ao3-nook reset" }
+                        "."
+                    }
+                }
+            }
+        },
+    )
+}
+
 pub fn home(count: i64, recent: &[WorkItem]) -> Markup {
     layout(
         "Home",
@@ -102,6 +190,13 @@ pub fn home(count: i64, recent: &[WorkItem]) -> Markup {
         html! {
             section class="hero" {
                 p class="count" { (plural(count, "work")) " on the shelf" }
+                @if count == 0 {
+                    p class="empty" {
+                        "Add folders from "
+                        a href="/manage" { "Manage" }
+                        "."
+                    }
+                }
                 (search_form(""))
                 p { a class="button" href="/random" { "Random work" } }
             }
@@ -121,6 +216,16 @@ pub fn works(works: &[WorkItem], query: &WorkListQuery) -> Markup {
             h1 { "Works" }
             (work_sort_form(query, &[]))
             (work_list(works))
+            @if works.is_empty()
+                && query.rating == RatingFilter::All
+                && query.status == StatusFilter::All
+            {
+                p class="empty" {
+                    "Add folders from "
+                    a href="/manage" { "Manage" }
+                    "."
+                }
+            }
         },
     )
 }

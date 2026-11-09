@@ -175,7 +175,7 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
 
 /* ---- Forms and buttons ---- */
 
-input[type="search"], select, button, .button {
+input[type="search"], input[type="text"], select, button, .button {
   font: inherit;
   color: var(--text);
   background: var(--surface);
@@ -185,6 +185,7 @@ input[type="search"], select, button, .button {
 }
 button, .button { cursor: pointer; text-decoration: none; display: inline-block; }
 button:hover, .button:hover { border-color: var(--accent); }
+button:disabled { opacity: 0.6; cursor: default; }
 
 .hero { text-align: center; padding: 2rem 0 1rem; }
 .hero .count { font-size: 1.1rem; }
@@ -257,6 +258,36 @@ dl.work-tags dd { margin: 0; }
 .chapter-list summary { cursor: pointer; color: var(--muted); }
 .chapter-list ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
 .back-to-top { margin-top: 2rem; text-align: center; font-family: system-ui, sans-serif; font-size: 0.9rem; }
+
+/* ---- Manage ---- */
+
+.manage { max-width: 42rem; }
+.manage section { margin-bottom: 1.75rem; }
+.manage h2 { font-size: 1.05rem; margin: 0 0 0.4rem; }
+.manage .note, .muted { color: var(--muted); }
+.manage .note { margin: 0.25rem 0 0.75rem; }
+.manage .notice {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 0.4rem;
+}
+.folders { list-style: none; padding: 0; margin: 0 0 0.75rem; }
+.folders li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.folders .path { word-break: break-all; }
+.folders form { margin-left: auto; }
+.manage .add { display: flex; gap: 0.5rem; }
+.manage .add input { flex: 1; }
+.manage .facts { display: grid; grid-template-columns: 8rem 1fr; gap: 0.25rem 0.75rem; margin: 0; }
+.manage .facts dt { color: var(--muted); }
+.manage .facts dd { margin: 0; word-break: break-all; }
 
 @media (max-width: 40rem) {
   .work-header h1 { font-size: 1.6rem; }

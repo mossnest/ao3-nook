@@ -1,7 +1,7 @@
 // Appearance settings: theme, text size, width, and line spacing.
 // They are saved in this browser and apply to every page. The values are set as
 // data-* attributes on <html> and style.css does the rest.
-// It also adds the chapter list to the reader.
+// It also adds the chapter list to the reader, and `/` focuses Search.
 (() => {
   const KEY = "ao3-nook-appearance";
   const defaults = { theme: "paper", size: "1", width: "1", spacing: "1" };
@@ -83,5 +83,23 @@
       content.before(chapters);
       content.after(footer);
     }
+
+    // The index request can take a while. Say so until the result comes back.
+    document.querySelector("form.index")?.addEventListener("submit", (event) => {
+      const button = event.currentTarget.querySelector("button");
+      button.disabled = true;
+      button.textContent = "Indexing…";
+    });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (event.target.matches("input, select, textarea")) return;
+    if (event.key !== "/") return;
+    const search = document.querySelector('input[type="search"]');
+    if (!search) return;
+    event.preventDefault();
+    search.focus();
+    search.select();
   });
 })();

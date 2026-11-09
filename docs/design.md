@@ -73,13 +73,13 @@ add <DIR>...      add folders to config.toml (skips ones already listed)
 remove <DIR>...   remove folders from config.toml; their works leave at the next index
 index             read the listed folders and update the database
 serve [--host HOST] [--port PORT]    start the web UI (default 127.0.0.1:8000)
-info              show the config, the paths, and the listed folders (creates nothing)
+info              show the config, the paths, the listed folders, and what is stored (creates nothing)
 reset             delete the database
 ```
 
 - `-v` / `--verbose` turns on `debug` logging. The default is `info`. Each web request is logged only at `debug`.
 - `add` and `remove` only edit the config. `index` takes no paths.
-- `info` marks a missing config or database as "not created yet" and a listed folder that is gone as "(missing)". It does not open the database.
+- `info` marks a missing config or database as "not created yet" and a listed folder that is gone as "(missing)". A database it cannot use is "unusable" rather than a failure. It creates nothing.
 - `reset` is for when the database is unusable or you want a fresh start. It deletes `nook.sqlite` and the WAL files beside it, and never touches the config or your HTML files, so `reset` then `index` rebuilds everything. Stop `serve` first. Works get new ids.
 - Log level and paths are not flags. Tests point the data and config folders elsewhere with `XDG_DATA_HOME` and `XDG_CONFIG_HOME`.
 
@@ -179,7 +179,7 @@ The homepage has search, random, and a short "recently added" list with a link t
 
 `recent` means most recently added to the shelf. `updated` means last updated on AO3: the `Updated` date, else the `Completed` date, else `Published`. The parser keeps `Completed` in `updated`, because a finished multi-chapter work shows it where it showed `Updated`.
 
-Search is a simple text match on title, author, summary, and tags. It is case-insensitive for ASCII letters only. `%` and `_` in the query match themselves.
+Search is a simple text match on title, author, summary, and tags. It is case-insensitive for ASCII letters only. `%` and `_` in the query match themselves. `/` focuses the search box.
 
 ```text
 GET  /  /search  /random
@@ -187,7 +187,11 @@ GET  /works  /works/<id>  /raw/<id>
 GET  /authors  /author/<id>
 GET  /fandoms  /fandom/<id>  /relationships  /relationship/<id>
 GET  /characters  /character/<id>  /tags  /tag/<id>
+GET  /manage                                          this computer only
+POST /manage/add  /manage/remove  /manage/index       this computer only
 ```
+
+`/manage` lists the library folders, adds and removes them, and runs `index`. It also shows the paths and counts from `info`. The forms post and then redirect back. A path has to be absolute, and the folder has to exist. Removing a folder leaves its works on the shelf until the next index, and leaves the files where they are. With no folders, Index clears the shelf. While an index is running, the button says Indexing…. If it fails, such as for a listed folder that is gone, the reason is shown and nothing changes. An empty shelf links here. Clearing the database stays `ao3-nook reset`, after stopping the server.
 
 ### Reader
 
@@ -213,6 +217,9 @@ The files are your own, but treat their contents as untrusted.
 - Pages are built with `maud`, which escapes text automatically. Titles, tags, and other text from the files are always passed through it, never glued into HTML by hand.
 - Every page is sent with a Content-Security-Policy that stops inline scripts, embeds, `<base>`, frames, and forms that post elsewhere: `script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'`. So the app's own JS must be in separate files, never inline. (`form-action 'self'` and not `'none'`, because the app's own search and sort forms need it.)
 - `/raw/<id>` sends the file unchanged with `Content-Security-Policy: sandbox`, so scripts in it cannot run as part of the app.
+- **This computer only.** Manage answers only a client on this computer, even when `serve` listens on a wider address. A form posted from another site is refused: the `Origin` must match the `Host`, and `Sec-Fetch-Site` must say same origin.
+- **Host names.** A page on another site can make its own name point to `127.0.0.1` (DNS rebinding) and then read the shelf as if it were that site. Its requests still carry its own name in `Host`. When `serve` listens on this computer only (`127.0.0.1`, `::1`, or `localhost`), a request whose `Host` is not `localhost`, `127.0.0.1`, or `[::1]` is refused. A request with no `Host` comes from a program, not a browser, and is let through.
+- `serve` listens on `127.0.0.1`. `--host 0.0.0.0` publishes the whole shelf to the network, and the check on host names is off, because the shelf is then reached by any name its owner uses. Manage still answers only this computer.
 
 ## Out of scope
 

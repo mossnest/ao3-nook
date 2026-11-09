@@ -43,7 +43,7 @@ enum Command {
     },
     /// Read the listed folders and update the database
     Index,
-    /// Show the config, the paths, and the listed folders
+    /// Show the config, the paths, the listed folders, and what is stored
     Info,
     /// Delete the database (not the config or your HTML files).
     /// Stop `serve` first. Run `index` afterwards.
@@ -110,16 +110,23 @@ fn main() -> Result<()> {
             let config = Config::load(&config_path)?;
             print!(
                 "{}",
-                maintenance::info(&config_path, &config, &paths::db_path()?)
+                maintenance::info(&config_path, &config, &paths::db_path()?)?
             );
             Ok(())
         }
         Command::Reset => maintenance::reset(&paths::db_path()?),
         Command::Serve { host, port } => {
             let config = Config::load(&config_path)?;
-            let conn = database::open(&paths::db_path()?)?;
+            let db_path = paths::db_path()?;
+            let conn = database::open(&db_path)?;
             let host = host.unwrap_or(config.host);
-            server::run(conn, &host, port.unwrap_or(config.port))
+            server::run(
+                conn,
+                config_path,
+                db_path,
+                &host,
+                port.unwrap_or(config.port),
+            )
         }
     }
 }

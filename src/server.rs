@@ -3,12 +3,15 @@
 mod pages;
 
 use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::Router;
-use axum::extract::{Path, Query, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::extract::{ConnectInfo, Form, Path, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -17,11 +20,24 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use tracing::{debug, error, info};
 
+use crate::config::Config;
 use crate::database::{self, Dir, Filter, RatingFilter, StatusFilter, TagSort, WorkSort};
 use crate::parser::TagKind;
 use crate::reader;
 
-type AppState = Arc<Mutex<Connection>>;
+struct AppState {
+    conn: Mutex<Connection>,
+    config_path: PathBuf,
+    db_path: PathBuf,
+    /// One index at a time. The shelf keeps its own connection.
+    indexing: AtomicBool,
+    /// Shown once on the next visit to Manage, then forgotten.
+    notice: Mutex<Option<String>>,
+    /// Listening on this computer only, so a page must name this computer.
+    only_local_hosts: bool,
+}
+
+type Shared = Arc<AppState>;
 
 const STYLE_CSS: &str = include_str!("../static/style.css");
 const SETTINGS_JS: &str = include_str!("../static/settings.js");
@@ -122,19 +138,36 @@ impl IntoResponse for AppError {
 }
 
 /// Serves until the process is stopped.
-pub fn run(conn: Connection, host: &str, port: u16) -> Result<()> {
+pub fn run(
+    conn: Connection,
+    config_path: PathBuf,
+    db_path: PathBuf,
+    host: &str,
+    port: u16,
+) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
         let listener = tokio::net::TcpListener::bind((host, port)).await?;
         info!("Serving at http://{host}:{port} (Ctrl-C to stop)");
-        axum::serve(listener, router(conn)).await?;
+        let app = router(conn, config_path, db_path, host)
+            .into_make_service_with_connect_info::<SocketAddr>();
+        axum::serve(listener, app).await?;
         Ok(())
     })
 }
 
-fn router(conn: Connection) -> Router {
+/// `host` is the address the server listens on.
+fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf, host: &str) -> Router {
+    let state = Arc::new(AppState {
+        conn: Mutex::new(conn),
+        config_path,
+        db_path,
+        indexing: AtomicBool::new(false),
+        notice: Mutex::new(None),
+        only_local_hosts: is_loopback_host(host),
+    });
     let mut router = Router::new()
         .route("/", get(home))
         .route("/search", get(search))
@@ -161,10 +194,19 @@ fn router(conn: Connection) -> Router {
                 get(move |state, id, query| tag_works(state, id, query, section)),
             );
     }
+    // Changes to the library folders are made from this computer.
+    let local = Router::new()
+        .route("/manage", get(manage_page))
+        .route("/manage/add", axum::routing::post(manage_add))
+        .route("/manage/remove", axum::routing::post(manage_remove))
+        .route("/manage/index", axum::routing::post(manage_index))
+        .layer(middleware::from_fn(local_only));
     router
+        .merge(local)
         .fallback(|| async { not_found() })
+        .layer(middleware::from_fn_with_state(state.clone(), known_host))
         .layer(middleware::from_fn(finish))
-        .with_state(Arc::new(Mutex::new(conn)))
+        .with_state(state)
 }
 
 /// Adds the security header to every response (unless the handler set its own)
@@ -180,8 +222,8 @@ async fn finish(request: Request, next: Next) -> Response {
     response
 }
 
-fn db(state: &AppState) -> MutexGuard<'_, Connection> {
-    state.lock().expect("database lock poisoned")
+fn db(state: &Shared) -> MutexGuard<'_, Connection> {
+    state.conn.lock().expect("database lock poisoned")
 }
 
 fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
@@ -198,6 +240,232 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, pages::message("Not found.")).into_response()
 }
 
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        pages::message("That request was refused."),
+    )
+        .into_response()
+}
+
+/// Manage shows the folders on this computer. A published shelf does not publish them.
+async fn local_only(request: Request, next: Next) -> Response {
+    let loopback = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|info| info.0.ip().to_canonical().is_loopback());
+    if loopback {
+        next.run(request).await
+    } else {
+        not_found()
+    }
+}
+
+/// True when `host` listens on this computer only.
+fn is_loopback_host(host: &str) -> bool {
+    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether a `Host` header names this computer. A missing header is a
+/// non-browser client.
+fn names_this_computer(headers: &HeaderMap) -> bool {
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return true;
+    };
+    let name = match host.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().map(|ip| format!("[{ip}]")),
+        None => host.split(':').next().map(str::to_string),
+    };
+    matches!(name.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"))
+}
+
+/// A web page can point its own name at this computer (DNS rebinding) and then
+/// read the shelf as if it were that site. Its requests still carry its name
+/// in `Host`, so a server that listens on this computer only refuses them.
+async fn known_host(State(state): State<Shared>, request: Request, next: Next) -> Response {
+    if state.only_local_hosts && !names_this_computer(request.headers()) {
+        return forbidden();
+    }
+    next.run(request).await
+}
+
+/// A form posted from another site would otherwise run here, because the
+/// browser is on this computer. A missing Origin is a non-browser client.
+fn posted_from_here(headers: &HeaderMap) -> bool {
+    let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    if let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        && origin != format!("http://{host}")
+        && origin != format!("https://{host}")
+    {
+        return false;
+    }
+    match headers
+        .get("sec-fetch-site")
+        .and_then(|value| value.to_str().ok())
+    {
+        Some("same-origin" | "none") | None => true,
+        Some(_) => false,
+    }
+}
+
+fn flash(state: &Shared, text: impl Into<String>) {
+    *state.notice.lock().expect("notice lock poisoned") = Some(text.into());
+}
+
+fn redirect_manage() -> Response {
+    Redirect::to("/manage").into_response()
+}
+
+#[derive(Deserialize)]
+struct DirForm {
+    dir: String,
+}
+
+async fn manage_page(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    let config = Config::load(&state.config_path)?;
+    let folders = config
+        .dirs
+        .iter()
+        .map(|dir| pages::ListedFolder {
+            path: dir.display().to_string(),
+            missing: !dir.is_dir(),
+        })
+        .collect::<Vec<_>>();
+    let address = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(|host| format!("http://{host}"))
+        .unwrap_or_else(|| format!("http://{}:{}", config.host, config.port));
+    let facts = vec![
+        (
+            "Config".to_string(),
+            state.config_path.display().to_string(),
+        ),
+        ("Address".to_string(), address),
+        ("Database".to_string(), state.db_path.display().to_string()),
+        (
+            "Contents".to_string(),
+            crate::maintenance::database_summary(&state.db_path)?,
+        ),
+    ];
+    let notice = state.notice.lock().expect("notice lock poisoned").take();
+    let indexing = state.indexing.load(Ordering::Acquire);
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        pages::manage(&folders, &facts, notice.as_deref(), indexing),
+    )
+        .into_response())
+}
+
+async fn manage_add(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<DirForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let dir = form.dir.trim();
+    if dir.is_empty() {
+        flash(&state, "Enter a folder path.");
+    } else if !FsPath::new(dir).is_absolute() {
+        flash(&state, "Use the full path of the folder.");
+    } else {
+        let mut config = Config::load(&state.config_path)?;
+        match config.add_dir(FsPath::new(dir)) {
+            Ok(true) => {
+                config.save(&state.config_path)?;
+                flash(&state, format!("Added {dir}."));
+            }
+            Ok(false) => flash(&state, "That folder is already listed."),
+            Err(error) => flash(&state, error.to_string()),
+        }
+    }
+    Ok(redirect_manage())
+}
+
+async fn manage_remove(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<DirForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let mut config = Config::load(&state.config_path)?;
+    if config.remove_dir(FsPath::new(form.dir.trim()))? {
+        config.save(&state.config_path)?;
+        flash(&state, "Removed. Index to take its works out of the shelf.");
+    } else {
+        flash(&state, "That folder is not listed.");
+    }
+    Ok(redirect_manage())
+}
+
+/// Clears the index flag however the run ends. It moves into the indexing
+/// thread, so a browser that goes away does not clear it while that runs.
+struct Indexing(Shared);
+
+impl Drop for Indexing {
+    fn drop(&mut self) {
+        self.0.indexing.store(false, Ordering::Release);
+    }
+}
+
+async fn manage_index(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    if state
+        .indexing
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        flash(&state, "An index is already running.");
+        return Ok(redirect_manage());
+    }
+    let guard = Indexing(state.clone());
+    let config = Config::load(&state.config_path)?;
+    let db_path = state.db_path.clone();
+    let dirs = config.dirs.clone();
+    let indexed = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        let mut conn = database::open(&db_path)?;
+        crate::indexer::index(&mut conn, &dirs)
+    })
+    .await
+    .context("index task")?;
+    // A listed folder that is gone, or a database in use, is for the person at
+    // Manage to read and fix, not a server error.
+    match indexed {
+        Ok(summary) => flash(
+            &state,
+            format!(
+                "Indexed: {} added, {} updated, {} unchanged, {} removed, {} skipped.",
+                summary.added, summary.updated, summary.unchanged, summary.removed, summary.skipped
+            ),
+        ),
+        Err(error) => flash(&state, format!("Index failed: {error:#}")),
+    }
+    Ok(redirect_manage())
+}
+
 /// `None` if the file is gone (the work is stale until the next `index`).
 async fn read_file(path: &str) -> Result<Option<Vec<u8>>> {
     match tokio::fs::read(path).await {
@@ -207,7 +475,7 @@ async fn read_file(path: &str) -> Result<Option<Vec<u8>>> {
     }
 }
 
-async fn home(State(state): State<AppState>) -> Result<Markup, AppError> {
+async fn home(State(state): State<Shared>) -> Result<Markup, AppError> {
     let conn = db(&state);
     let count = database::count_works(&conn)?;
     let recent = database::list_works(
@@ -221,7 +489,7 @@ async fn home(State(state): State<AppState>) -> Result<Markup, AppError> {
 }
 
 async fn works(
-    State(state): State<AppState>,
+    State(state): State<Shared>,
     Query(query): Query<WorkListQuery>,
 ) -> Result<Markup, AppError> {
     let works = database::list_works(&db(&state), query.filter(), query.sort, query.dir, None)?;
@@ -229,7 +497,7 @@ async fn works(
 }
 
 async fn search(
-    State(state): State<AppState>,
+    State(state): State<Shared>,
     Query(query): Query<WorkListQuery>,
 ) -> Result<Markup, AppError> {
     let text = query.q.trim();
@@ -241,16 +509,16 @@ async fn search(
     Ok(pages::search(text, &works, &query))
 }
 
-async fn random(State(state): State<AppState>) -> Result<Response, AppError> {
+async fn random(State(state): State<Shared>) -> Result<Response, AppError> {
     let id = database::random_work_id(&db(&state))?;
     Ok(match id {
         Some(id) => Redirect::to(&format!("/works/{id}")).into_response(),
-        None => pages::message("No works yet. Run `ao3-nook index` first.").into_response(),
+        None => pages::no_works().into_response(),
     })
 }
 
 async fn tag_index(
-    State(state): State<AppState>,
+    State(state): State<Shared>,
     Query(query): Query<TagListQuery>,
     section: Section,
 ) -> Result<Markup, AppError> {
@@ -259,7 +527,7 @@ async fn tag_index(
 }
 
 async fn tag_works(
-    State(state): State<AppState>,
+    State(state): State<Shared>,
     Path(id): Path<i64>,
     Query(query): Query<WorkListQuery>,
     section: Section,
@@ -274,7 +542,7 @@ async fn tag_works(
 }
 
 /// The reader.
-async fn work(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
+async fn work(State(state): State<Shared>, Path(id): Path<i64>) -> Result<Response, AppError> {
     let found = {
         let conn = db(&state);
         match database::get_work(&conn, id)? {
@@ -293,7 +561,7 @@ async fn work(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Resp
 }
 
 /// The original file, in a sandbox so it cannot run scripts.
-async fn raw(State(state): State<AppState>, Path(id): Path<i64>) -> Result<Response, AppError> {
+async fn raw(State(state): State<Shared>, Path(id): Path<i64>) -> Result<Response, AppError> {
     let path = database::work_path(&db(&state), id)?;
     let Some(path) = path else {
         return Ok(not_found());
@@ -326,6 +594,7 @@ mod tests {
     const BASIC: &str = include_str!("../tests/fixtures/html/basic.html");
     const ANONYMOUS: &str = include_str!("../tests/fixtures/html/anonymous.html");
     const PLURALS_WIP: &str = include_str!("../tests/fixtures/html/plurals_wip.html");
+    const PSEUD_SERIES: &str = include_str!("../tests/fixtures/html/pseud_series.html");
 
     struct Shelf {
         dir: TempDir,
@@ -334,10 +603,20 @@ mod tests {
         author_id: i64,
     }
 
+    impl Shelf {
+        fn library(&self) -> PathBuf {
+            self.dir.path().join("library")
+        }
+    }
+
     /// Three indexed works. Files are indexed in name order, so `anonymous.html`
     /// is work 1, `basic.html` ("Example One-Shot") is work 2, and `plurals_wip.html`
     /// (Teen rating, unfinished, the longest) is work 3.
     fn shelf() -> Shelf {
+        shelf_on("127.0.0.1")
+    }
+
+    fn shelf_on(host: &str) -> Shelf {
         let dir = tempdir().unwrap();
         let library = dir.path().join("library");
         fs::create_dir(&library).unwrap();
@@ -345,15 +624,23 @@ mod tests {
         fs::write(library.join("anonymous.html"), ANONYMOUS).unwrap();
         fs::write(library.join("plurals_wip.html"), PLURALS_WIP).unwrap();
 
-        let mut conn = database::open(&dir.path().join("nook.sqlite")).unwrap();
-        indexer::index(&mut conn, &[library]).unwrap();
+        let db_path = dir.path().join("nook.sqlite");
+        let mut conn = database::open(&db_path).unwrap();
+        indexer::index(&mut conn, std::slice::from_ref(&library)).unwrap();
+        let config_path = dir.path().join("config.toml");
+        Config {
+            dirs: vec![library],
+            ..Config::default()
+        }
+        .save(&config_path)
+        .unwrap();
         let first_tag =
             |kind| database::tags_of_kind(&conn, kind, TagSort::Name, Dir::Asc).unwrap()[0].id;
         let fandom_id = first_tag(TagKind::Fandom);
         let author_id = first_tag(TagKind::Author);
         Shelf {
             dir,
-            app: router(conn),
+            app: router(conn, config_path, db_path, host),
             fandom_id,
             author_id,
         }
@@ -374,6 +661,7 @@ mod tests {
         let (status, _, body) = get(&shelf.app, "/").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("3 works on the shelf"), "{body}");
+        assert!(body.contains(r#"href="/manage""#), "{body}");
         assert!(
             body.contains(r#"<a href="/works/2">Example One-Shot</a>"#),
             "{body}"
@@ -572,10 +860,28 @@ mod tests {
     #[tokio::test]
     async fn random_on_an_empty_shelf_says_so() {
         let dir = tempdir().unwrap();
-        let conn = database::open(&dir.path().join("nook.sqlite")).unwrap();
-        let (status, _, body) = get(&router(conn), "/random").await;
+        let db_path = dir.path().join("nook.sqlite");
+        let conn = database::open(&db_path).unwrap();
+        let app = router(conn, dir.path().join("config.toml"), db_path, "127.0.0.1");
+        let (status, _, body) = get(&app, "/random").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("No works yet"), "{body}");
+        assert!(body.contains(r#"href="/manage""#), "{body}");
+        assert!(!body.contains("ao3-nook index"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn an_empty_shelf_says_how_to_start() {
+        let dir = tempdir().unwrap();
+        let db_path = dir.path().join("nook.sqlite");
+        let conn = database::open(&db_path).unwrap();
+        let app = router(conn, dir.path().join("config.toml"), db_path, "127.0.0.1");
+        let (_, _, body) = get(&app, "/").await;
+        assert!(body.contains("0 works on the shelf"), "{body}");
+        assert!(
+            body.contains(r#"Add folders from <a href="/manage">Manage</a>."#),
+            "{body}"
+        );
     }
 
     #[tokio::test]
@@ -588,6 +894,234 @@ mod tests {
         assert_eq!(
             headers[header::CONTENT_TYPE],
             "text/javascript; charset=utf-8"
+        );
+    }
+
+    fn manage_request(
+        method: &str,
+        uri: &str,
+        body: &str,
+        origin: Option<&str>,
+        peer: [u8; 4],
+    ) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::HOST, "127.0.0.1:8000");
+        if method == "POST" {
+            builder = builder.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        }
+        if let Some(origin) = origin {
+            builder = builder.header(header::ORIGIN, origin);
+        }
+        let mut request = builder.body(Body::from(body.to_string())).unwrap();
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from((peer, 9))));
+        request
+    }
+
+    async fn manage_call(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        body: &str,
+        origin: Option<&str>,
+        peer: [u8; 4],
+    ) -> (StatusCode, String, String) {
+        let response = app
+            .clone()
+            .oneshot(manage_request(method, uri, body, origin, peer))
+            .await
+            .unwrap();
+        let status = response.status();
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, location, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn manage_lists_folders_and_indexes_what_it_adds() {
+        let shelf = shelf();
+        let (status, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(html.contains("Folders"), "{html}");
+        assert!(
+            html.contains(&shelf.library().display().to_string()),
+            "{html}"
+        );
+        assert!(html.contains("3 works"), "{html}");
+        assert!(html.contains("ao3-nook reset"), "{html}");
+
+        let extra = shelf.dir.path().join("extra");
+        fs::create_dir(&extra).unwrap();
+        fs::write(extra.join("more.html"), PSEUD_SERIES).unwrap();
+        let body = format!("dir={}", extra.display());
+        let (status, location, _) = manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/add",
+            &body,
+            Some("http://127.0.0.1:8000"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location, "/manage");
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains("Added"), "{html}");
+        assert!(html.contains(&extra.display().to_string()), "{html}");
+
+        let (status, _, _) = manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/index",
+            "",
+            Some("http://127.0.0.1:8000"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let (_, _, home) = get(&shelf.app, "/").await;
+        assert!(home.contains("4 works on the shelf"), "{home}");
+
+        let body = format!("dir={}", extra.display());
+        manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/remove",
+            &body,
+            Some("http://127.0.0.1:8000"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(!html.contains(&extra.display().to_string()), "{html}");
+        assert!(html.contains("Removed. Index to take its works"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn an_index_that_fails_says_why_on_manage_and_can_be_run_again() {
+        let shelf = shelf();
+        let library = shelf.library();
+        let moved = shelf.dir.path().join("moved");
+        fs::rename(&library, &moved).unwrap();
+        let index = || {
+            manage_call(
+                &shelf.app,
+                "POST",
+                "/manage/index",
+                "",
+                Some("http://127.0.0.1:8000"),
+                [127, 0, 0, 1],
+            )
+        };
+        let (status, location, _) = index().await;
+        assert_eq!(
+            (status, location.as_str()),
+            (StatusCode::SEE_OTHER, "/manage")
+        );
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains("Index failed"), "{html}");
+        assert!(html.contains("folder does not exist"), "{html}");
+        let (_, _, home) = get(&shelf.app, "/").await;
+        assert!(home.contains("3 works on the shelf"), "{home}");
+
+        fs::rename(&moved, &library).unwrap();
+        index().await;
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains("Indexed: 0 added"), "{html}");
+    }
+
+    #[tokio::test]
+    async fn manage_refuses_another_site_and_another_machine() {
+        let shelf = shelf();
+        let extra = shelf.dir.path().join("nope");
+        fs::create_dir(&extra).unwrap();
+        let body = format!("dir={}", extra.display());
+        let (status, _, _) = manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/add",
+            &body,
+            Some("https://evil.example"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(!html.contains(&extra.display().to_string()), "{html}");
+
+        let (status, _, _) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [8, 8, 8, 8]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        let (status, _, _) = manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/add",
+            "dir=extra",
+            Some("http://127.0.0.1:8000"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains("full path"), "{html}");
+    }
+
+    async fn status_for_host(app: &Router, host: &str) -> StatusCode {
+        let request = Request::get("/")
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap().status()
+    }
+
+    #[tokio::test]
+    async fn a_server_on_this_computer_refuses_pages_that_name_another_host() {
+        let shelf = shelf();
+        for host in [
+            "localhost:8000",
+            "127.0.0.1",
+            "127.0.0.1:8000",
+            "[::1]:8000",
+        ] {
+            assert_eq!(
+                status_for_host(&shelf.app, host).await,
+                StatusCode::OK,
+                "{host}"
+            );
+        }
+        for host in [
+            "evil.example:8000",
+            "127.0.0.1.evil.example",
+            "[::2]:8000",
+            "",
+        ] {
+            assert_eq!(
+                status_for_host(&shelf.app, host).await,
+                StatusCode::FORBIDDEN,
+                "{host}"
+            );
+        }
+
+        let wide = shelf_on("0.0.0.0");
+        assert_eq!(
+            status_for_host(&wide.app, "nook.lan:8000").await,
+            StatusCode::OK
         );
     }
 }

@@ -22,6 +22,8 @@ ao3-nook serve                  # open http://127.0.0.1:8000
 
 Run `index` again after downloading more. See `ao3-nook --help` for more commands.
 
+With `serve` running, Manage in the header lists folders, indexes them, and shows the same paths and counts as `info`.
+
 ## Files
 
 | | Path |

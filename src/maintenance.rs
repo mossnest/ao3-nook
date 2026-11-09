@@ -9,6 +9,7 @@ use anyhow::Result;
 use tracing::info;
 
 use crate::config::Config;
+use crate::database;
 
 /// A table of `label  text` lines. `label` is empty on the lines that continue
 /// the one above.
@@ -16,20 +17,46 @@ fn row(label: &str, text: &str) -> String {
     format!("{label:<10}{text}\n")
 }
 
-/// The paths ao3-nook uses and the folders it reads. Creates nothing.
-pub fn info(config_path: &Path, config: &Config, db_path: &Path) -> String {
-    let not_created = |path: &Path| {
-        if path.exists() {
-            ""
-        } else {
-            " (not created yet)"
-        }
+fn size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+pub(crate) fn database_summary(db_path: &Path) -> Result<String> {
+    if !db_path.exists() {
+        return Ok("not created yet".to_string());
+    }
+    let conn = match database::open(db_path) {
+        Ok(conn) => conn,
+        Err(error) => return Ok(format!("unusable: {error:#}")),
+    };
+    let works = database::count_works(&conn)?;
+    let word = if works == 1 { "work" } else { "works" };
+    Ok(format!(
+        "{works} {word} ({})",
+        size(fs::metadata(db_path)?.len()),
+    ))
+}
+
+/// The paths ao3-nook uses, the folders it reads, and what is stored. Creates nothing.
+pub fn info(config_path: &Path, config: &Config, db_path: &Path) -> Result<String> {
+    let config_note = if config_path.exists() {
+        ""
+    } else {
+        " (not created yet)"
     };
 
-    let mut text = row(
-        "Config",
-        &format!("{}{}", config_path.display(), not_created(config_path)),
-    );
+    let mut text = row("Config", &format!("{}{config_note}", config_path.display()));
     text += &row(
         "Address",
         &format!("http://{}:{}", config.host, config.port),
@@ -42,11 +69,9 @@ pub fn info(config_path: &Path, config: &Config, db_path: &Path) -> String {
         let label = if n == 0 { "Folders" } else { "" };
         text += &row(label, &format!("{}{note}", dir.display()));
     }
-    text += &row(
-        "Database",
-        &format!("{}{}", db_path.display(), not_created(db_path)),
-    );
-    text
+    text += &row("Database", &db_path.display().to_string());
+    text += &row("", &database_summary(db_path)?);
+    Ok(text)
 }
 
 /// The database file and the two files SQLite keeps beside it.
@@ -117,11 +142,12 @@ mod tests {
             &dir.path().join("config.toml"),
             &config,
             &dir.path().join("nook.sqlite"),
-        );
+        )
+        .unwrap();
         assert!(text.contains("config.toml (not created yet)"), "{text}");
         assert!(text.contains("http://127.0.0.1:8000"), "{text}");
         assert!(text.contains("gone (missing)"), "{text}");
-        assert!(text.contains("nook.sqlite (not created yet)"), "{text}");
+        assert!(text.contains("not created yet"), "{text}");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
@@ -132,7 +158,29 @@ mod tests {
             &dir.path().join("config.toml"),
             &Config::default(),
             &dir.path().join("nook.sqlite"),
-        );
+        )
+        .unwrap();
         assert!(text.contains("ao3-nook add <folder>"), "{text}");
+    }
+
+    #[test]
+    fn info_counts_what_is_stored() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("nook.sqlite");
+        drop(database::open(&db).unwrap());
+        let text = info(&dir.path().join("config.toml"), &Config::default(), &db).unwrap();
+        assert!(text.contains("0 works"), "{text}");
+    }
+
+    #[test]
+    fn info_reports_an_unusable_database_instead_of_failing() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("nook.sqlite");
+        let conn = database::open(&db).unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+        drop(conn);
+        let text = info(&dir.path().join("config.toml"), &Config::default(), &db).unwrap();
+        assert!(text.contains("unusable"), "{text}");
+        assert!(text.contains("ao3-nook reset"), "{text}");
     }
 }
