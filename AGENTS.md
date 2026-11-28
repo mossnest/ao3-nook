@@ -6,6 +6,8 @@ ao3-nook is a small, personal, local-first index for downloaded AO3 works.
 
 See `docs/design.md` for the current design and scope.
 
+If `.dev/README.md` exists, read it for local development notes.
+
 ## Principles
 
 - Prefer simple, explicit solutions over unnecessary abstraction.

@@ -2,10 +2,8 @@
 
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-use super::{SECTIONS, Section, WorkListQuery};
-use crate::database::{
-    Dir, RatingFilter, StatusFilter, TagCount, TagRef, TagSort, Work, WorkItem, WorkSort,
-};
+use super::{SECTIONS, Section, TagListQuery, WorkListQuery};
+use crate::database::{Dir, RatingFilter, TagCount, TagRef, Work, WorkItem, WorkSort};
 use crate::parser::TagKind;
 
 const THEMES: [(&str, &str); 5] = [
@@ -43,7 +41,6 @@ fn layout(title: &str, body_class: &str, content: Markup) -> Markup {
                 header class="site-header" {
                     a class="brand" href="/" { "AO3-Nook" }
                     nav {
-                        a href="/works" { "Works" }
                         @for section in SECTIONS {
                             a href={ "/" (section.plural) } { (section.title) }
                         }
@@ -183,78 +180,50 @@ pub fn manage(
     )
 }
 
-pub fn home(count: i64, recent: &[WorkItem]) -> Markup {
+/// The shelf: search, filters, and a page of works.
+pub fn home(works: &[WorkItem], total: i64, query: &WorkListQuery, page_size: i64) -> Markup {
+    let text = query.q.trim();
     layout(
         "Home",
         "",
         html! {
-            section class="hero" {
-                p class="count" { (plural(count, "work")) " on the shelf" }
-                @if count == 0 {
-                    p class="empty" {
+            (work_filters("/", query, true))
+            p class="count" { (plural(total, "work")) }
+            @if works.is_empty() {
+                p class="empty" {
+                    @if total == 0 && text.is_empty() && query.rating == RatingFilter::All {
                         "Add folders from "
                         a href="/manage" { "Manage" }
                         "."
+                    } @else {
+                        "Nothing here."
                     }
                 }
-                (search_form(""))
-                p { a class="button" href="/random" { "Random work" } }
-            }
-            @if !recent.is_empty() {
-                h2 { "Recently added" }
-                (work_list(recent))
-            }
-        },
-    )
-}
-
-pub fn works(works: &[WorkItem], query: &WorkListQuery) -> Markup {
-    layout(
-        "Works",
-        "",
-        html! {
-            h1 { "Works" }
-            (work_sort_form(query, &[]))
-            (work_list(works))
-            @if works.is_empty()
-                && query.rating == RatingFilter::All
-                && query.status == StatusFilter::All
-            {
-                p class="empty" {
-                    "Add folders from "
-                    a href="/manage" { "Manage" }
-                    "."
-                }
-            }
-        },
-    )
-}
-
-/// `text` is the search text, trimmed.
-pub fn search(text: &str, works: &[WorkItem], query: &WorkListQuery) -> Markup {
-    layout(
-        "Search",
-        "",
-        html! {
-            h1 { "Search" }
-            (search_form(text))
-            @if !text.is_empty() {
-                (work_sort_form(query, &[("q", text)]))
+            } @else {
                 (work_list(works))
             }
+            (pager("/", &query.params(), query.page(), page_count(total, page_size)))
         },
     )
 }
 
-pub fn tag_index(section: Section, tags: &[TagCount], sort: TagSort, dir: Dir) -> Markup {
+pub fn tag_index(
+    section: Section,
+    tags: &[TagCount],
+    total: i64,
+    query: &TagListQuery,
+    page_size: i64,
+) -> Markup {
+    let path = format!("/{}", section.plural);
     layout(
         section.title,
         "",
         html! {
             h1 { (section.title) }
-            form class="sort" method="get" {
-                (sort_controls(&[("name", "Name"), ("count", "Works")], sort.as_str(), dir))
+            form class="filters" method="get" action=(path) {
+                (sort_controls(&[("name", "Name"), ("count", "Works")], query.sort.as_str(), query.dir))
             }
+            p class="count" { (total) " in total" }
             @if tags.is_empty() {
                 p class="empty" { "Nothing here yet." }
             } @else {
@@ -267,6 +236,7 @@ pub fn tag_index(section: Section, tags: &[TagCount], sort: TagSort, dir: Dir) -
                     }
                 }
             }
+            (pager(&path, &query.params(), query.page(), page_count(total, page_size)))
         },
     )
 }
@@ -275,16 +245,25 @@ pub fn tag_works(
     section: Section,
     tag: &TagRef,
     works: &[WorkItem],
+    total: i64,
     query: &WorkListQuery,
+    page_size: i64,
 ) -> Markup {
+    let path = format!("/{}/{}", section.singular, tag.id);
     layout(
         &tag.name,
         "",
         html! {
             p class="crumb" { a href={ "/" (section.plural) } { "← " (section.title) } }
             h1 { (tag.name) }
-            (work_sort_form(query, &[]))
-            (work_list(works))
+            (work_filters(&path, query, false))
+            p class="count" { (plural(total, "work")) }
+            @if works.is_empty() {
+                p class="empty" { "Nothing here." }
+            } @else {
+                (work_list(works))
+            }
+            (pager(&path, &query.params(), query.page(), page_count(total, page_size)))
         },
     )
 }
@@ -296,6 +275,10 @@ pub fn work(work: &Work, tags: &[TagRef], content: &str) -> Markup {
         .filter(|tag| tag.kind == TagKind::Author.as_str())
         .collect();
     let facts = [
+        work.published
+            .as_ref()
+            .map(|date| format!("Published {date}")),
+        work.updated.as_ref().map(|date| format!("Updated {date}")),
         work.words.map(|words| plural(words, "word")),
         work.chapters
             .as_ref()
@@ -356,15 +339,12 @@ pub fn work(work: &Work, tags: &[TagRef], content: &str) -> Markup {
 
 fn work_list(works: &[WorkItem]) -> Markup {
     html! {
-        p class="count" { (plural(works.len() as i64, "work")) }
-        @if !works.is_empty() {
-            ul class="works" {
-                @for work in works {
-                    li {
-                        a href={ "/works/" (work.id) } { (work.title) }
-                        @if !work.author.is_empty() {
-                            span class="by" { "by " (work.author) }
-                        }
+        ul class="works" {
+            @for work in works {
+                li {
+                    a href={ "/works/" (work.id) } { (work.title) }
+                    @if !work.author.is_empty() {
+                        span class="by" { "by " (work.author) }
                     }
                 }
             }
@@ -372,32 +352,21 @@ fn work_list(works: &[WorkItem]) -> Markup {
     }
 }
 
-fn search_form(query: &str) -> Markup {
-    html! {
-        form class="search" method="get" action="/search" {
-            input type="search" name="q" value=(query)
-                placeholder="Search title, author, summary, or tags" autofocus;
-            button { "Search" }
-        }
-    }
-}
-
-/// `hidden` keeps the other fields of the page (such as the search text) when sorting.
-fn work_sort_form(query: &WorkListQuery, hidden: &[(&str, &str)]) -> Markup {
+/// Search, rating, sort, and direction in one row. `search` is only on the shelf.
+fn work_filters(path: &str, query: &WorkListQuery, search: bool) -> Markup {
     let sorts = WorkSort::ALL.map(|sort| (sort.as_str(), sort.label()));
+    let text = query.q.trim();
     html! {
-        form class="sort" method="get" {
-            @for (name, value) in hidden {
-                input type="hidden" name=(name) value=(value);
+        form class="filters" method="get" action=(path) {
+            @if search {
+                input type="search" name="q" value=(text)
+                    placeholder="Search title, author, summary, or tags" autofocus;
+            } @else if !text.is_empty() {
+                input type="hidden" name="q" value=(text);
             }
             select name="rating" aria-label="Rating" {
                 @for rating in RatingFilter::ALL {
                     option value=(rating.as_str()) selected[rating == query.rating] { (rating.label()) }
-                }
-            }
-            select name="status" aria-label="Status" {
-                @for status in StatusFilter::ALL {
-                    option value=(status.as_str()) selected[status == query.status] { (status.label()) }
                 }
             }
             (sort_controls(&sorts, query.sort.as_str(), query.dir))
@@ -407,11 +376,9 @@ fn work_sort_form(query: &WorkListQuery, hidden: &[(&str, &str)]) -> Markup {
 
 fn sort_controls(options: &[(&str, &str)], sort: &str, dir: Dir) -> Markup {
     html! {
-        label { "Sort by "
-            select name="sort" {
-                @for (value, label) in options {
-                    option value=(value) selected[*value == sort] { (label) }
-                }
+        select name="sort" aria-label="Sort" {
+            @for (value, label) in options {
+                option value=(value) selected[*value == sort] { (label) }
             }
         }
         select name="dir" aria-label="Direction" {
@@ -419,6 +386,78 @@ fn sort_controls(options: &[(&str, &str)], sort: &str, dir: Dir) -> Markup {
             option value="desc" selected[dir == Dir::Desc] { "Descending" }
         }
         button { "Apply" }
+    }
+}
+
+/// The link to `page` of `path`. `params` are the filters, kept on every link.
+fn page_url(path: &str, params: &[(String, String)], page: i64) -> String {
+    let mut query = params.to_vec();
+    if page > 1 {
+        query.push(("page".to_string(), page.to_string()));
+    }
+    if query.is_empty() {
+        return path.to_string();
+    }
+    format!(
+        "{path}?{}",
+        serde_urlencoded::to_string(query).expect("query serializes")
+    )
+}
+
+/// The page numbers to link to: the first, the last, and the ones around
+/// `page`. `None` is a gap.
+fn page_window(page: i64, page_count: i64) -> Vec<Option<i64>> {
+    let mut window = Vec::new();
+    let mut last = 0;
+    for number in 1..=page_count {
+        if number == 1 || number == page_count || number.abs_diff(page) <= 2 {
+            match number - last {
+                1 => {}
+                2 => window.push(Some(number - 1)),
+                _ => window.push(None),
+            }
+            window.push(Some(number));
+            last = number;
+        }
+    }
+    window
+}
+
+/// Links to the neighbouring pages, and a box to jump to any page.
+fn pager(path: &str, params: &[(String, String)], page: i64, page_count: i64) -> Markup {
+    let url = |page| page_url(path, params, page);
+    html! {
+        @if page_count > 1 {
+            nav class="pager" {
+                @if page > 1 { a href=(url(page - 1)) rel="prev" { "‹ Previous" } }
+                @for entry in page_window(page, page_count) {
+                    @match entry {
+                        Some(number) if number == page => {
+                            span class="current" aria-current="page" { (number) }
+                        }
+                        Some(number) => a href=(url(number)) { (number) },
+                        None => span class="gap" { "…" },
+                    }
+                }
+                @if page < page_count { a href=(url(page + 1)) rel="next" { "Next ›" } }
+                form class="jump" method="get" action=(path) {
+                    @for (name, value) in params {
+                        input type="hidden" name=(name) value=(value);
+                    }
+                    input type="number" name="page" min="1" max=(page_count)
+                        placeholder=(format!("1–{page_count}")) required aria-label="Go to page";
+                    button type="submit" { "Go" }
+                }
+            }
+        }
+    }
+}
+
+fn page_count(total: i64, page_size: i64) -> i64 {
+    if total == 0 {
+        0
+    } else {
+        (total + page_size - 1) / page_size
     }
 }
 
@@ -468,5 +507,27 @@ mod tests {
         assert_eq!(plural(1, "work"), "1 work");
         assert_eq!(plural(999, "word"), "999 words");
         assert_eq!(plural(1_234_567, "word"), "1,234,567 words");
+    }
+
+    #[test]
+    fn page_window_shows_neighbours_and_ends() {
+        assert_eq!(page_window(1, 1), vec![Some(1)]);
+        assert_eq!(
+            page_window(1, 10),
+            vec![Some(1), Some(2), Some(3), None, Some(10)]
+        );
+        assert_eq!(
+            page_window(7, 10),
+            vec![
+                Some(1),
+                None,
+                Some(5),
+                Some(6),
+                Some(7),
+                Some(8),
+                Some(9),
+                Some(10)
+            ]
+        );
     }
 }

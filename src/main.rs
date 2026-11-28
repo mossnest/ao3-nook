@@ -48,12 +48,9 @@ enum Command {
     /// Delete the database (not the config or your HTML files).
     /// Stop `serve` first. Run `index` afterwards.
     Reset,
-    /// Start the web UI
+    /// Start the web UI on 127.0.0.1
     Serve {
-        /// Address to listen on (default: config, else 127.0.0.1)
-        #[arg(long)]
-        host: Option<String>,
-        /// Port to listen on (default: config, else 8000)
+        /// Port to listen on (default: config, else 7600)
         #[arg(long)]
         port: Option<u16>,
     },
@@ -115,18 +112,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::Reset => maintenance::reset(&paths::db_path()?),
-        Command::Serve { host, port } => {
+        Command::Serve { port } => {
             let config = Config::load(&config_path)?;
             let db_path = paths::db_path()?;
             let conn = database::open(&db_path)?;
-            let host = host.unwrap_or(config.host);
-            server::run(
-                conn,
-                config_path,
-                db_path,
-                &host,
-                port.unwrap_or(config.port),
-            )
+            server::run(conn, config_path, db_path, port.unwrap_or(config.port))
         }
     }
 }

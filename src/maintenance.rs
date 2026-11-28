@@ -59,7 +59,7 @@ pub fn info(config_path: &Path, config: &Config, db_path: &Path) -> Result<Strin
     let mut text = row("Config", &format!("{}{config_note}", config_path.display()));
     text += &row(
         "Address",
-        &format!("http://{}:{}", config.host, config.port),
+        &format!("http://{}:{}", crate::config::HOST, config.port),
     );
     if config.dirs.is_empty() {
         text += &row("Folders", "none (add one with `ao3-nook add <folder>`)");
@@ -145,7 +145,7 @@ mod tests {
         )
         .unwrap();
         assert!(text.contains("config.toml (not created yet)"), "{text}");
-        assert!(text.contains("http://127.0.0.1:8000"), "{text}");
+        assert!(text.contains("http://127.0.0.1:7600"), "{text}");
         assert!(text.contains("gone (missing)"), "{text}");
         assert!(text.contains("not created yet"), "{text}");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);

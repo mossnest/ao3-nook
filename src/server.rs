@@ -3,7 +3,7 @@
 mod pages;
 
 use std::io;
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -17,11 +17,11 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use maud::Markup;
 use rusqlite::Connection;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info};
 
-use crate::config::Config;
-use crate::database::{self, Dir, Filter, RatingFilter, StatusFilter, TagSort, WorkSort};
+use crate::config::{self, Config};
+use crate::database::{self, Dir, Filter, RatingFilter, TagSort, WorkSort};
 use crate::parser::TagKind;
 use crate::reader;
 
@@ -33,14 +33,20 @@ struct AppState {
     indexing: AtomicBool,
     /// Shown once on the next visit to Manage, then forgotten.
     notice: Mutex<Option<String>>,
-    /// Listening on this computer only, so a page must name this computer.
-    only_local_hosts: bool,
 }
 
 type Shared = Arc<AppState>;
 
 const STYLE_CSS: &str = include_str!("../static/style.css");
 const SETTINGS_JS: &str = include_str!("../static/settings.js");
+
+/// Works per shelf page.
+const PAGE_SIZE: i64 = 60;
+/// Authors, fandoms, and other tag names per list page.
+const LIST_PAGE_SIZE: i64 = 100;
+/// The largest page number taken from a link. Past the last page is empty anyway,
+/// and a larger number would overflow the offset.
+const MAX_PAGE: i64 = 1 << 31;
 
 /// Sent with every response. Downloaded works are shown as they are, so this is
 /// what stops a work from running scripts, loading plugins, or changing where
@@ -90,35 +96,93 @@ const SECTIONS: [Section; 5] = [
     },
 ];
 
-#[derive(Deserialize)]
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn is_first_page(page: &i64) -> bool {
+    *page <= 1
+}
+
+/// The shelf's query string. Defaults are left out of links.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct WorkListQuery {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     q: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     sort: WorkSort,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     dir: Dir,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     rating: RatingFilter,
-    #[serde(default)]
-    status: StatusFilter,
+    #[serde(default, skip_serializing_if = "is_first_page")]
+    page: i64,
 }
 
 impl WorkListQuery {
+    fn page(&self) -> i64 {
+        self.page.clamp(1, MAX_PAGE)
+    }
+
+    /// The filters as query parameters, without the page.
+    fn params(&self) -> Vec<(String, String)> {
+        let query = Self {
+            page: 1,
+            ..self.clone()
+        };
+        let encoded = serde_urlencoded::to_string(query).expect("query serializes");
+        serde_urlencoded::from_str(&encoded).expect("query parses")
+    }
+
     fn filter(&self) -> Filter {
         Filter {
             rating: self.rating,
-            status: self.status,
         }
     }
 }
 
-#[derive(Deserialize)]
+fn tag_list_dir() -> Dir {
+    Dir::Desc
+}
+
+fn is_tag_list_dir(dir: &Dir) -> bool {
+    *dir == Dir::Desc
+}
+
+/// The query string of a tag name list. Default: most works first.
+#[derive(Clone, Debug, Deserialize, Serialize)]
 struct TagListQuery {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
     sort: TagSort,
-    #[serde(default)]
+    #[serde(default = "tag_list_dir", skip_serializing_if = "is_tag_list_dir")]
     dir: Dir,
+    #[serde(default, skip_serializing_if = "is_first_page")]
+    page: i64,
+}
+
+impl Default for TagListQuery {
+    fn default() -> Self {
+        Self {
+            sort: TagSort::Count,
+            dir: Dir::Desc,
+            page: 1,
+        }
+    }
+}
+
+impl TagListQuery {
+    fn page(&self) -> i64 {
+        self.page.clamp(1, MAX_PAGE)
+    }
+
+    fn params(&self) -> Vec<(String, String)> {
+        let query = Self {
+            page: 1,
+            ..self.clone()
+        };
+        let encoded = serde_urlencoded::to_string(query).expect("query serializes");
+        serde_urlencoded::from_str(&encoded).expect("query parses")
+    }
 }
 
 /// Turns any error into a plain 500 and logs it.
@@ -138,41 +202,31 @@ impl IntoResponse for AppError {
 }
 
 /// Serves until the process is stopped.
-pub fn run(
-    conn: Connection,
-    config_path: PathBuf,
-    db_path: PathBuf,
-    host: &str,
-    port: u16,
-) -> Result<()> {
+pub fn run(conn: Connection, config_path: PathBuf, db_path: PathBuf, port: u16) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     runtime.block_on(async {
-        let listener = tokio::net::TcpListener::bind((host, port)).await?;
-        info!("Serving at http://{host}:{port} (Ctrl-C to stop)");
-        let app = router(conn, config_path, db_path, host)
-            .into_make_service_with_connect_info::<SocketAddr>();
+        let listener = tokio::net::TcpListener::bind((config::HOST, port)).await?;
+        info!("Serving at http://{}:{port} (Ctrl-C to stop)", config::HOST);
+        let app =
+            router(conn, config_path, db_path).into_make_service_with_connect_info::<SocketAddr>();
         axum::serve(listener, app).await?;
         Ok(())
     })
 }
 
-/// `host` is the address the server listens on.
-fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf, host: &str) -> Router {
+fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
     let state = Arc::new(AppState {
         conn: Mutex::new(conn),
         config_path,
         db_path,
         indexing: AtomicBool::new(false),
         notice: Mutex::new(None),
-        only_local_hosts: is_loopback_host(host),
     });
     let mut router = Router::new()
         .route("/", get(home))
-        .route("/search", get(search))
         .route("/random", get(random))
-        .route("/works", get(works))
         .route("/works/{id}", get(work))
         .route("/raw/{id}", get(raw))
         .route(
@@ -204,7 +258,7 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf, host: &str) 
     router
         .merge(local)
         .fallback(|| async { not_found() })
-        .layer(middleware::from_fn_with_state(state.clone(), known_host))
+        .layer(middleware::from_fn(known_host))
         .layer(middleware::from_fn(finish))
         .with_state(state)
 }
@@ -261,11 +315,6 @@ async fn local_only(request: Request, next: Next) -> Response {
     }
 }
 
-/// True when `host` listens on this computer only.
-fn is_loopback_host(host: &str) -> bool {
-    host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-}
-
 /// Whether a `Host` header names this computer. A missing header is a
 /// non-browser client.
 fn names_this_computer(headers: &HeaderMap) -> bool {
@@ -284,9 +333,9 @@ fn names_this_computer(headers: &HeaderMap) -> bool {
 
 /// A web page can point its own name at this computer (DNS rebinding) and then
 /// read the shelf as if it were that site. Its requests still carry its name
-/// in `Host`, so a server that listens on this computer only refuses them.
-async fn known_host(State(state): State<Shared>, request: Request, next: Next) -> Response {
-    if state.only_local_hosts && !names_this_computer(request.headers()) {
+/// in `Host`, so they are refused.
+async fn known_host(request: Request, next: Next) -> Response {
+    if !names_this_computer(request.headers()) {
         return forbidden();
     }
     next.run(request).await
@@ -348,7 +397,7 @@ async fn manage_page(
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .map(|host| format!("http://{host}"))
-        .unwrap_or_else(|| format!("http://{}:{}", config.host, config.port));
+        .unwrap_or_else(|| format!("http://{}:{}", config::HOST, config.port));
     let facts = vec![
         (
             "Config".to_string(),
@@ -475,38 +524,28 @@ async fn read_file(path: &str) -> Result<Option<Vec<u8>>> {
     }
 }
 
-async fn home(State(state): State<Shared>) -> Result<Markup, AppError> {
+async fn home(
+    State(state): State<Shared>,
+    Query(query): Query<WorkListQuery>,
+) -> Result<Markup, AppError> {
     let conn = db(&state);
-    let count = database::count_works(&conn)?;
-    let recent = database::list_works(
-        &conn,
-        Filter::default(),
-        WorkSort::Recent,
-        Dir::Desc,
-        Some(20),
-    )?;
-    Ok(pages::home(count, &recent))
-}
-
-async fn works(
-    State(state): State<Shared>,
-    Query(query): Query<WorkListQuery>,
-) -> Result<Markup, AppError> {
-    let works = database::list_works(&db(&state), query.filter(), query.sort, query.dir, None)?;
-    Ok(pages::works(&works, &query))
-}
-
-async fn search(
-    State(state): State<Shared>,
-    Query(query): Query<WorkListQuery>,
-) -> Result<Markup, AppError> {
+    let filter = query.filter();
     let text = query.q.trim();
-    let works = if text.is_empty() {
-        Vec::new()
+    let offset = (query.page() - 1) * PAGE_SIZE;
+    let (total, works) = if text.is_empty() {
+        (
+            database::count_works_matching(&conn, filter)?,
+            database::list_works(&conn, filter, query.sort, query.dir, PAGE_SIZE, offset)?,
+        )
     } else {
-        database::search_works(&db(&state), text, query.filter(), query.sort, query.dir)?
+        (
+            database::count_search_works(&conn, text, filter)?,
+            database::search_works(
+                &conn, text, filter, query.sort, query.dir, PAGE_SIZE, offset,
+            )?,
+        )
     };
-    Ok(pages::search(text, &works, &query))
+    Ok(pages::home(&works, total, &query, PAGE_SIZE))
 }
 
 async fn random(State(state): State<Shared>) -> Result<Response, AppError> {
@@ -522,8 +561,24 @@ async fn tag_index(
     Query(query): Query<TagListQuery>,
     section: Section,
 ) -> Result<Markup, AppError> {
-    let tags = database::tags_of_kind(&db(&state), section.kind, query.sort, query.dir)?;
-    Ok(pages::tag_index(section, &tags, query.sort, query.dir))
+    let conn = db(&state);
+    let total = database::count_tags_of_kind(&conn, section.kind)?;
+    let offset = (query.page() - 1) * LIST_PAGE_SIZE;
+    let tags = database::tags_of_kind(
+        &conn,
+        section.kind,
+        query.sort,
+        query.dir,
+        LIST_PAGE_SIZE,
+        offset,
+    )?;
+    Ok(pages::tag_index(
+        section,
+        &tags,
+        total,
+        &query,
+        LIST_PAGE_SIZE,
+    ))
 }
 
 async fn tag_works(
@@ -537,8 +592,12 @@ async fn tag_works(
     let Some(tag) = tag else {
         return Ok(not_found());
     };
-    let works = database::works_for_tag(&conn, id, query.filter(), query.sort, query.dir)?;
-    Ok(pages::tag_works(section, &tag, &works, &query).into_response())
+    let filter = query.filter();
+    let total = database::count_works_for_tag(&conn, id, filter)?;
+    let offset = (query.page() - 1) * PAGE_SIZE;
+    let works =
+        database::works_for_tag(&conn, id, filter, query.sort, query.dir, PAGE_SIZE, offset)?;
+    Ok(pages::tag_works(section, &tag, &works, total, &query, PAGE_SIZE).into_response())
 }
 
 /// The reader.
@@ -613,10 +672,6 @@ mod tests {
     /// is work 1, `basic.html` ("Example One-Shot") is work 2, and `plurals_wip.html`
     /// (Teen rating, unfinished, the longest) is work 3.
     fn shelf() -> Shelf {
-        shelf_on("127.0.0.1")
-    }
-
-    fn shelf_on(host: &str) -> Shelf {
         let dir = tempdir().unwrap();
         let library = dir.path().join("library");
         fs::create_dir(&library).unwrap();
@@ -634,13 +689,14 @@ mod tests {
         }
         .save(&config_path)
         .unwrap();
-        let first_tag =
-            |kind| database::tags_of_kind(&conn, kind, TagSort::Name, Dir::Asc).unwrap()[0].id;
+        let first_tag = |kind| {
+            database::tags_of_kind(&conn, kind, TagSort::Name, Dir::Asc, i64::MAX, 0).unwrap()[0].id
+        };
         let fandom_id = first_tag(TagKind::Fandom);
         let author_id = first_tag(TagKind::Author);
         Shelf {
             dir,
-            app: router(conn, config_path, db_path, host),
+            app: router(conn, config_path, db_path),
             fandom_id,
             author_id,
         }
@@ -656,16 +712,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn home_shows_the_count_and_recent_works() {
+    async fn home_shows_the_shelf() {
         let shelf = shelf();
         let (status, _, body) = get(&shelf.app, "/").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains("3 works on the shelf"), "{body}");
+        assert!(body.contains("3 works"), "{body}");
         assert!(body.contains(r#"href="/manage""#), "{body}");
         assert!(
             body.contains(r#"<a href="/works/2">Example One-Shot</a>"#),
             "{body}"
         );
+        assert!(!body.contains(r#"href="/works""#), "{body}");
     }
 
     #[tokio::test]
@@ -688,13 +745,19 @@ mod tests {
         let one_is_first =
             |body: &str| body.find("/works/1").unwrap() < body.find("/works/2").unwrap();
 
-        let (_, _, body) = get(&shelf.app, "/works").await;
+        // Default is Updated descending (anonymous Apr > WIP Mar > basic Jan).
+        assert_eq!(ids_at(&shelf.app, "/").await, [1, 3, 2]);
+        let (_, _, body) = get(&shelf.app, "/").await;
+        assert!(body.contains(r#"<option value="updated" selected>"#), "{body}");
+        assert!(body.contains(r#"<option value="desc" selected>"#), "{body}");
+
+        let (_, _, body) = get(&shelf.app, "/?sort=title&dir=asc").await;
         assert!(one_is_first(&body));
-        let (_, _, body) = get(&shelf.app, "/works?sort=title&dir=desc").await;
+        let (_, _, body) = get(&shelf.app, "/?sort=title&dir=desc").await;
         assert!(!one_is_first(&body));
-        let (_, _, body) = get(&shelf.app, "/works?sort=recent&dir=asc").await;
+        let (_, _, body) = get(&shelf.app, "/?sort=recent&dir=asc").await;
         assert!(one_is_first(&body));
-        let (_, _, body) = get(&shelf.app, "/works?sort=recent&dir=desc").await;
+        let (_, _, body) = get(&shelf.app, "/?sort=recent&dir=desc").await;
         assert!(!one_is_first(&body));
     }
 
@@ -717,69 +780,75 @@ mod tests {
         let shelf = shelf();
         let ids = |uri| ids_at(&shelf.app, uri);
 
-        assert_eq!(ids("/works?rating=teen").await, [3]);
-        assert_eq!(ids("/works?rating=general").await, [1, 2]);
-        assert_eq!(ids("/works?rating=explicit").await, Vec::<u32>::new());
-        assert_eq!(ids("/works?status=progress").await, [3]);
-        assert_eq!(ids("/works?status=finished").await, [1, 2]);
-        assert_eq!(
-            ids("/works?status=finished&rating=teen").await,
-            Vec::<u32>::new()
-        );
-        assert_eq!(ids("/works?sort=words&dir=desc").await, [3, 1, 2]);
-        assert_eq!(ids("/works?sort=words&dir=asc").await, [2, 1, 3]);
+        assert_eq!(ids("/?rating=teen").await, [3]);
+        assert_eq!(ids("/?rating=general").await, [1, 2]);
+        assert_eq!(ids("/?rating=explicit").await, Vec::<u32>::new());
+        assert_eq!(ids("/?sort=words&dir=desc").await, [3, 1, 2]);
+        assert_eq!(ids("/?sort=words&dir=asc").await, [2, 1, 3]);
         // The search and the tag page take the same options.
-        assert_eq!(ids("/search?q=example&status=progress").await, [3]);
-        let fandom = format!("/fandom/{}?status=progress", shelf.fandom_id);
+        assert_eq!(ids("/?q=example&rating=teen").await, [3]);
+        let fandom = format!("/fandom/{}?rating=teen", shelf.fandom_id);
         assert_eq!(ids(&fandom).await, Vec::<u32>::new());
     }
 
     #[tokio::test]
     async fn the_sort_form_keeps_the_chosen_options() {
         let shelf = shelf();
-        let (_, _, body) = get(
-            &shelf.app,
-            "/search?q=example&rating=teen&sort=words&dir=desc",
-        )
-        .await;
+        let (_, _, body) = get(&shelf.app, "/?q=example&rating=teen&sort=words&dir=desc").await;
         assert!(body.contains(r#"<option value="teen" selected>"#), "{body}");
         assert!(
             body.contains(r#"<option value="words" selected>"#),
             "{body}"
         );
         assert!(body.contains(r#"<option value="desc" selected>"#), "{body}");
-        assert!(
-            body.contains(r#"<input type="hidden" name="q" value="example">"#),
-            "{body}"
-        );
+        assert!(body.contains(r#"name="q" value="example""#), "{body}");
+        assert!(body.contains(r#"class="filters""#), "{body}");
     }
 
     #[tokio::test]
     async fn an_unknown_filter_value_is_a_bad_request() {
         let shelf = shelf();
-        let (status, _, _) = get(&shelf.app, "/works?rating=bogus").await;
+        let (status, _, _) = get(&shelf.app, "/?rating=bogus").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]
     async fn search_finds_works_and_escapes_the_query() {
         let shelf = shelf();
-        let (_, _, body) = get(&shelf.app, "/search?q=one-shot").await;
+        let (_, _, body) = get(&shelf.app, "/?q=one-shot").await;
         assert!(body.contains("1 work"), "{body}");
         assert!(body.contains("/works/2"), "{body}");
 
-        let (_, _, body) = get(&shelf.app, "/search?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E").await;
+        let (_, _, body) = get(&shelf.app, "/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E").await;
         assert!(body.contains("0 works"), "{body}");
         assert!(body.contains("&lt;script&gt;alert(1)"), "{body}");
         assert!(!body.contains("<script>alert"), "{body}");
     }
 
     #[tokio::test]
-    async fn empty_search_shows_just_the_form() {
+    async fn empty_search_shows_the_full_shelf() {
         let shelf = shelf();
-        let (status, _, body) = get(&shelf.app, "/search").await;
+        let (status, _, body) = get(&shelf.app, "/?q=").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(!body.contains("class=\"works\""), "{body}");
+        assert!(body.contains("3 works"), "{body}");
+        assert!(body.contains(r#"class="works""#), "{body}");
+    }
+
+    #[tokio::test]
+    async fn pager_links_keep_the_filters() {
+        let shelf = shelf();
+        // One page of three works does not need a pager.
+        let (_, _, body) = get(&shelf.app, "/").await;
+        assert!(!body.contains(r#"class="pager""#), "{body}");
+
+        let (_, _, body) = get(&shelf.app, "/fandoms").await;
+        assert!(body.contains("in total"), "{body}");
+        // Default is most works first.
+        assert!(
+            body.contains(r#"<option value="count" selected>"#),
+            "{body}"
+        );
+        assert!(body.contains(r#"<option value="desc" selected>"#), "{body}");
     }
 
     #[tokio::test]
@@ -811,6 +880,7 @@ mod tests {
         let (status, _, body) = get(&shelf.app, "/works/2").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("Character A made tea"), "{body}");
+        assert!(body.contains("Published 2026-01-01"), "{body}");
         assert!(body.contains("Additional Tags"), "{body}");
         assert!(body.contains(">Fluff</a>"), "{body}");
         assert!(
@@ -862,7 +932,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("nook.sqlite");
         let conn = database::open(&db_path).unwrap();
-        let app = router(conn, dir.path().join("config.toml"), db_path, "127.0.0.1");
+        let app = router(conn, dir.path().join("config.toml"), db_path);
         let (status, _, body) = get(&app, "/random").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("No works yet"), "{body}");
@@ -875,9 +945,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("nook.sqlite");
         let conn = database::open(&db_path).unwrap();
-        let app = router(conn, dir.path().join("config.toml"), db_path, "127.0.0.1");
+        let app = router(conn, dir.path().join("config.toml"), db_path);
         let (_, _, body) = get(&app, "/").await;
-        assert!(body.contains("0 works on the shelf"), "{body}");
+        assert!(body.contains("0 works"), "{body}");
         assert!(
             body.contains(r#"Add folders from <a href="/manage">Manage</a>."#),
             "{body}"
@@ -907,7 +977,7 @@ mod tests {
         let mut builder = Request::builder()
             .method(method)
             .uri(uri)
-            .header(header::HOST, "127.0.0.1:8000");
+            .header(header::HOST, "127.0.0.1:7600");
         if method == "POST" {
             builder = builder.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
         }
@@ -968,7 +1038,7 @@ mod tests {
             "POST",
             "/manage/add",
             &body,
-            Some("http://127.0.0.1:8000"),
+            Some("http://127.0.0.1:7600"),
             [127, 0, 0, 1],
         )
         .await;
@@ -984,13 +1054,13 @@ mod tests {
             "POST",
             "/manage/index",
             "",
-            Some("http://127.0.0.1:8000"),
+            Some("http://127.0.0.1:7600"),
             [127, 0, 0, 1],
         )
         .await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         let (_, _, home) = get(&shelf.app, "/").await;
-        assert!(home.contains("4 works on the shelf"), "{home}");
+        assert!(home.contains("4 works"), "{home}");
 
         let body = format!("dir={}", extra.display());
         manage_call(
@@ -998,7 +1068,7 @@ mod tests {
             "POST",
             "/manage/remove",
             &body,
-            Some("http://127.0.0.1:8000"),
+            Some("http://127.0.0.1:7600"),
             [127, 0, 0, 1],
         )
         .await;
@@ -1020,7 +1090,7 @@ mod tests {
                 "POST",
                 "/manage/index",
                 "",
-                Some("http://127.0.0.1:8000"),
+                Some("http://127.0.0.1:7600"),
                 [127, 0, 0, 1],
             )
         };
@@ -1034,7 +1104,7 @@ mod tests {
         assert!(html.contains("Index failed"), "{html}");
         assert!(html.contains("folder does not exist"), "{html}");
         let (_, _, home) = get(&shelf.app, "/").await;
-        assert!(home.contains("3 works on the shelf"), "{home}");
+        assert!(home.contains("3 works"), "{home}");
 
         fs::rename(&moved, &library).unwrap();
         index().await;
@@ -1072,7 +1142,7 @@ mod tests {
             "POST",
             "/manage/add",
             "dir=extra",
-            Some("http://127.0.0.1:8000"),
+            Some("http://127.0.0.1:7600"),
             [127, 0, 0, 1],
         )
         .await;
@@ -1091,13 +1161,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_server_on_this_computer_refuses_pages_that_name_another_host() {
+    async fn refuse_pages_that_name_another_host() {
         let shelf = shelf();
         for host in [
-            "localhost:8000",
+            "localhost:7600",
             "127.0.0.1",
-            "127.0.0.1:8000",
-            "[::1]:8000",
+            "127.0.0.1:7600",
+            "[::1]:7600",
         ] {
             assert_eq!(
                 status_for_host(&shelf.app, host).await,
@@ -1106,9 +1176,10 @@ mod tests {
             );
         }
         for host in [
-            "evil.example:8000",
+            "evil.example:7600",
             "127.0.0.1.evil.example",
-            "[::2]:8000",
+            "nook.lan:7600",
+            "[::2]:7600",
             "",
         ] {
             assert_eq!(
@@ -1117,11 +1188,5 @@ mod tests {
                 "{host}"
             );
         }
-
-        let wide = shelf_on("0.0.0.0");
-        assert_eq!(
-            status_for_host(&wide.app, "nook.lan:8000").await,
-            StatusCode::OK
-        );
     }
 }

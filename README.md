@@ -17,16 +17,16 @@ cargo install --path .
 ```bash
 ao3-nook add ~/Downloads/AO3    # list a folder of downloaded works
 ao3-nook index                  # read the folders and update the database
-ao3-nook serve                  # open http://127.0.0.1:8000
+ao3-nook serve                  # open http://127.0.0.1:7600
 ```
 
 Run `index` again after downloading more. See `ao3-nook --help` for more commands.
 
-With `serve` running, Manage in the header lists folders, indexes them, and shows the same paths and counts as `info`.
+With `serve` running, Manage in the header lists folders, indexes them, and shows the same paths and counts as `info`. The server listens on this computer only. Forward the port with SSH to open it from another computer.
 
 ## Files
 
 | | Path |
 | --- | --- |
-| Config | `~/.config/ao3-nook/config.toml` (`dirs`, `host`, `port`) |
+| Config | `~/.config/ao3-nook/config.toml` (`dirs`, `port`) |
 | Database | `~/.local/share/ao3-nook/nook.sqlite` |

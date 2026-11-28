@@ -92,14 +92,23 @@
     });
   });
 
+  // `/` focuses Search. ← and → follow the pager when not editing a field.
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.target.matches("input, select, textarea")) return;
-    if (event.key !== "/") return;
-    const search = document.querySelector('input[type="search"]');
-    if (!search) return;
+    if (event.key === "/") {
+      const search = document.querySelector('input[type="search"]');
+      if (!search) return;
+      event.preventDefault();
+      search.focus();
+      search.select();
+      return;
+    }
+    const rel = event.key === "ArrowLeft" ? "prev" : event.key === "ArrowRight" ? "next" : "";
+    if (!rel) return;
+    const link = document.querySelector(`.pager a[rel="${rel}"]`);
+    if (!link) return;
     event.preventDefault();
-    search.focus();
-    search.select();
+    location.assign(link.href);
   });
 })();

@@ -6,7 +6,7 @@ use std::path::Path;
 
 use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, Row, named_params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::parser::{ParsedWork, TagKind};
 
@@ -238,14 +238,14 @@ pub fn delete_unused_tags(conn: &Connection) -> Result<()> {
 
 // Everything below is for the web UI.
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkSort {
-    #[default]
     Title,
     /// Most recently added to the shelf.
     Recent,
     /// Last updated on AO3 (the publish date if it was never updated).
+    #[default]
     Updated,
     Words,
 }
@@ -265,14 +265,14 @@ impl WorkSort {
     pub fn label(self) -> &'static str {
         match self {
             Self::Title => "Title",
-            Self::Recent => "Recently added",
-            Self::Updated => "Updated on AO3",
-            Self::Words => "Word count",
+            Self::Recent => "Added",
+            Self::Updated => "Updated",
+            Self::Words => "Words",
         }
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RatingFilter {
     #[default]
@@ -305,44 +305,27 @@ impl RatingFilter {
         }
     }
 
-    /// The rating as AO3 writes it, which is what `works.rating` holds.
+    /// Short name for the filter menu.
     pub fn label(self) -> &'static str {
         match self {
             Self::All => "Any rating",
-            Self::General => "General Audiences",
-            Self::Teen => "Teen And Up Audiences",
+            Self::General => "General",
+            Self::Teen => "Teen",
             Self::Mature => "Mature",
             Self::Explicit => "Explicit",
             Self::NotRated => "Not Rated",
         }
     }
-}
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum StatusFilter {
-    #[default]
-    All,
-    Finished,
-    Progress,
-}
-
-impl StatusFilter {
-    pub const ALL: [Self; 3] = [Self::All, Self::Finished, Self::Progress];
-
-    pub fn as_str(self) -> &'static str {
+    /// The rating as AO3 writes it, which is what `works.rating` holds.
+    fn stored(self) -> Option<&'static str> {
         match self {
-            Self::All => "all",
-            Self::Finished => "finished",
-            Self::Progress => "progress",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => "Any status",
-            Self::Finished => "Finished",
-            Self::Progress => "In progress",
+            Self::All => None,
+            Self::General => Some("General Audiences"),
+            Self::Teen => Some("Teen And Up Audiences"),
+            Self::Mature => Some("Mature"),
+            Self::Explicit => Some("Explicit"),
+            Self::NotRated => Some("Not Rated"),
         }
     }
 }
@@ -351,14 +334,13 @@ impl StatusFilter {
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Filter {
     pub rating: RatingFilter,
-    pub status: StatusFilter,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TagSort {
-    #[default]
     Name,
+    #[default]
     Count,
 }
 
@@ -371,11 +353,11 @@ impl TagSort {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Dir {
-    #[default]
     Asc,
+    #[default]
     Desc,
 }
 
@@ -405,6 +387,8 @@ pub struct Work {
     pub author: String,
     pub summary: String,
     pub source_url: String,
+    pub published: Option<String>,
+    pub updated: Option<String>,
     pub language: Option<String>,
     pub words: Option<i64>,
     pub chapters: Option<String>,
@@ -455,26 +439,12 @@ fn work_order(sort: WorkSort, dir: Dir) -> String {
     format!("{column} {d}, id {d}", d = dir.sql())
 }
 
-/// A work is finished when its chapter count is complete: `3/3`, but not `3/?`.
-const FINISHED: &str =
-    "substr(chapters, 1, instr(chapters, '/') - 1) = substr(chapters, instr(chapters, '/') + 1)";
-
 /// A condition for a `WHERE` clause, `1` when nothing is filtered.
 /// Only fixed words go into the SQL, never user input.
 fn filter_sql(filter: Filter) -> String {
-    let mut conditions = Vec::new();
-    if filter.rating != RatingFilter::All {
-        conditions.push(format!("rating = '{}'", filter.rating.label()));
-    }
-    match filter.status {
-        StatusFilter::All => {}
-        StatusFilter::Finished => conditions.push(FINISHED.to_string()),
-        StatusFilter::Progress => conditions.push(format!("NOT COALESCE({FINISHED}, 0)")),
-    }
-    if conditions.is_empty() {
-        "1".to_string()
-    } else {
-        conditions.join(" AND ")
+    match filter.rating.stored() {
+        Some(rating) => format!("rating = '{rating}'"),
+        None => "1".to_string(),
     }
 }
 
@@ -482,23 +452,68 @@ pub fn count_works(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM works", [], |row| row.get(0))?)
 }
 
+pub fn count_works_matching(conn: &Connection, filter: Filter) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!("SELECT COUNT(*) FROM works WHERE {}", filter_sql(filter)),
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub fn list_works(
     conn: &Connection,
     filter: Filter,
     sort: WorkSort,
     dir: Dir,
-    limit: Option<i64>,
+    limit: i64,
+    offset: i64,
 ) -> Result<Vec<WorkItem>> {
     query_vec(
         conn,
         &format!(
-            "SELECT id, title, author FROM works WHERE {} ORDER BY {} LIMIT ?1",
+            "SELECT id, title, author FROM works WHERE {} ORDER BY {} LIMIT ?1 OFFSET ?2",
             filter_sql(filter),
             work_order(sort, dir)
         ),
-        [limit.unwrap_or(-1)],
+        [limit, offset],
         work_item,
     )
+}
+
+/// `%` and `_` in the query match themselves.
+fn like_pattern(query: &str) -> String {
+    format!(
+        "%{}%",
+        query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_")
+    )
+}
+
+/// Title, author, summary, or a tag contains `query`. Case does not matter for ASCII letters.
+fn search_condition(filter: Filter) -> String {
+    format!(
+        "(title LIKE ?1 ESCAPE '\\'
+            OR author LIKE ?1 ESCAPE '\\'
+            OR summary LIKE ?1 ESCAPE '\\'
+            OR EXISTS (
+                SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
+                WHERE wt.work_id = works.id AND t.name LIKE ?1 ESCAPE '\\'))
+           AND {}",
+        filter_sql(filter)
+    )
+}
+
+pub fn count_search_works(conn: &Connection, query: &str, filter: Filter) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM works WHERE {}",
+            search_condition(filter)
+        ),
+        [like_pattern(query)],
+        |row| row.get(0),
+    )?)
 }
 
 /// Works whose title, author, summary, or a tag contains `query`.
@@ -509,32 +524,35 @@ pub fn search_works(
     filter: Filter,
     sort: WorkSort,
     dir: Dir,
+    limit: i64,
+    offset: i64,
 ) -> Result<Vec<WorkItem>> {
-    let pattern = format!(
-        "%{}%",
-        query
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_")
-    );
     query_vec(
         conn,
         &format!(
             "SELECT id, title, author FROM works
-             WHERE (title LIKE ?1 ESCAPE '\\'
-                OR author LIKE ?1 ESCAPE '\\'
-                OR summary LIKE ?1 ESCAPE '\\'
-                OR EXISTS (
-                    SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
-                    WHERE wt.work_id = works.id AND t.name LIKE ?1 ESCAPE '\\'))
-               AND {}
-             ORDER BY {}",
-            filter_sql(filter),
+             WHERE {}
+             ORDER BY {}
+             LIMIT ?2 OFFSET ?3",
+            search_condition(filter),
             work_order(sort, dir)
         ),
-        [pattern],
+        rusqlite::params![like_pattern(query), limit, offset],
         work_item,
     )
+}
+
+pub fn count_works_for_tag(conn: &Connection, tag_id: i64, filter: Filter) -> Result<i64> {
+    Ok(conn.query_row(
+        &format!(
+            "SELECT COUNT(*) FROM works
+             WHERE id IN (SELECT work_id FROM work_tags WHERE tag_id = ?1)
+               AND {}",
+            filter_sql(filter)
+        ),
+        [tag_id],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn works_for_tag(
@@ -543,6 +561,8 @@ pub fn works_for_tag(
     filter: Filter,
     sort: WorkSort,
     dir: Dir,
+    limit: i64,
+    offset: i64,
 ) -> Result<Vec<WorkItem>> {
     query_vec(
         conn,
@@ -550,13 +570,23 @@ pub fn works_for_tag(
             "SELECT id, title, author FROM works
              WHERE id IN (SELECT work_id FROM work_tags WHERE tag_id = ?1)
                AND {}
-             ORDER BY {}",
+             ORDER BY {}
+             LIMIT ?2 OFFSET ?3",
             filter_sql(filter),
             work_order(sort, dir)
         ),
-        [tag_id],
+        rusqlite::params![tag_id, limit, offset],
         work_item,
     )
+}
+
+pub fn count_tags_of_kind(conn: &Connection, kind: TagKind) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM tags t
+         WHERE t.type = ?1 AND EXISTS (SELECT 1 FROM work_tags wt WHERE wt.tag_id = t.id)",
+        [kind.as_str()],
+        |row| row.get(0),
+    )?)
 }
 
 pub fn tags_of_kind(
@@ -564,6 +594,8 @@ pub fn tags_of_kind(
     kind: TagKind,
     sort: TagSort,
     dir: Dir,
+    limit: i64,
+    offset: i64,
 ) -> Result<Vec<TagCount>> {
     let order = match sort {
         TagSort::Name => format!("t.name COLLATE NOCASE {}", dir.sql()),
@@ -576,9 +608,10 @@ pub fn tags_of_kind(
              FROM tags t JOIN work_tags wt ON wt.tag_id = t.id
              WHERE t.type = ?1
              GROUP BY t.id
-             ORDER BY {order}"
+             ORDER BY {order}
+             LIMIT ?2 OFFSET ?3"
         ),
-        [kind.as_str()],
+        rusqlite::params![kind.as_str(), limit, offset],
         |row| {
             Ok(TagCount {
                 id: row.get(0)?,
@@ -624,7 +657,7 @@ pub fn get_work(conn: &Connection, work_id: i64) -> Result<Option<Work>> {
     let work = conn
         .query_row(
             "SELECT id, path, title, author, summary, source_url,
-                    language, words, chapters
+                    published, updated, language, words, chapters
              FROM works WHERE id = ?1",
             [work_id],
             |row| {
@@ -635,9 +668,11 @@ pub fn get_work(conn: &Connection, work_id: i64) -> Result<Option<Work>> {
                     author: row.get(3)?,
                     summary: row.get(4)?,
                     source_url: row.get(5)?,
-                    language: row.get(6)?,
-                    words: row.get(7)?,
-                    chapters: row.get(8)?,
+                    published: row.get(6)?,
+                    updated: row.get(7)?,
+                    language: row.get(8)?,
+                    words: row.get(9)?,
+                    chapters: row.get(10)?,
                 })
             },
         )
@@ -828,9 +863,21 @@ mod tests {
     }
 
     fn search_titles(conn: &Connection, query: &str) -> Vec<String> {
-        let works =
-            search_works(conn, query, Filter::default(), WorkSort::Title, Dir::Asc).unwrap();
+        let works = search_works(
+            conn,
+            query,
+            Filter::default(),
+            WorkSort::Title,
+            Dir::Asc,
+            i64::MAX,
+            0,
+        )
+        .unwrap();
         titles(works)
+    }
+
+    fn all_works(conn: &Connection, filter: Filter, sort: WorkSort, dir: Dir) -> Vec<WorkItem> {
+        list_works(conn, filter, sort, dir, i64::MAX, 0).unwrap()
     }
 
     /// Sets the details that the filters and sorts look at.
@@ -852,13 +899,13 @@ mod tests {
     }
 
     #[test]
-    fn filters_by_rating_and_status_in_every_list() {
+    fn filters_by_rating_in_every_list() {
         let (_tmp, conn) = open_temp();
         let fandom = [("fandom", "F")];
         let one = add_work(&conn, 1, "One", "", &fandom);
         let two = add_work(&conn, 2, "Two", "", &fandom);
         let three = add_work(&conn, 3, "Three", "", &fandom);
-        add_work(&conn, 4, "Four", "", &fandom); // no rating or chapters stored
+        add_work(&conn, 4, "Four", "", &fandom); // no rating stored
         describe(
             &conn,
             one,
@@ -874,26 +921,22 @@ mod tests {
         let tag_id = conn
             .query_row("SELECT id FROM tags", [], |row| row.get(0))
             .unwrap();
-        let filtered = |rating, status| {
-            let filter = Filter { rating, status };
+        let filtered = |rating| {
+            let filter = Filter { rating };
             let (sort, dir) = (WorkSort::Title, Dir::Asc);
-            let listed = titles(list_works(&conn, filter, sort, dir, None).unwrap());
-            let searched = titles(search_works(&conn, "someone", filter, sort, dir).unwrap());
-            let of_tag = titles(works_for_tag(&conn, tag_id, filter, sort, dir).unwrap());
+            let listed = titles(all_works(&conn, filter, sort, dir));
+            let searched =
+                titles(search_works(&conn, "someone", filter, sort, dir, i64::MAX, 0).unwrap());
+            let of_tag =
+                titles(works_for_tag(&conn, tag_id, filter, sort, dir, i64::MAX, 0).unwrap());
             assert_eq!(listed, searched);
             assert_eq!(listed, of_tag);
             listed
         };
         use RatingFilter::{All, Explicit, General};
-        use StatusFilter::{Finished, Progress};
-        assert_eq!(filtered(All, StatusFilter::All).len(), 4);
-        assert_eq!(filtered(Explicit, StatusFilter::All), ["Three", "Two"]);
-        assert_eq!(filtered(General, StatusFilter::All), ["One"]);
-        assert_eq!(filtered(All, Finished), ["One", "Three"]);
-        // A work with no chapter count is not finished.
-        assert_eq!(filtered(All, Progress), ["Four", "Two"]);
-        assert_eq!(filtered(Explicit, Finished), ["Three"]);
-        assert!(filtered(General, Progress).is_empty());
+        assert_eq!(filtered(All).len(), 4);
+        assert_eq!(filtered(Explicit), ["Three", "Two"]);
+        assert_eq!(filtered(General), ["One"]);
     }
 
     #[test]
@@ -906,8 +949,7 @@ mod tests {
         describe(&conn, two, "", "1/1", 100, "2026-02-01", None);
         describe(&conn, three, "", "1/1", 200, "2026-01-15", None);
 
-        let list =
-            |sort, dir| titles(list_works(&conn, Filter::default(), sort, dir, None).unwrap());
+        let list = |sort, dir| titles(all_works(&conn, Filter::default(), sort, dir));
         assert_eq!(list(WorkSort::Words, Dir::Asc), ["Two", "Three", "One"]);
         assert_eq!(list(WorkSort::Words, Dir::Desc), ["One", "Three", "Two"]);
         // A work that was never updated counts from the day it was published.
@@ -922,22 +964,21 @@ mod tests {
         add_work(&conn, 2, "Cherry", "", &[]);
         add_work(&conn, 3, "apple", "", &[]);
 
-        let list = |sort, dir, limit| {
-            titles(list_works(&conn, Filter::default(), sort, dir, limit).unwrap())
+        let list = |sort, dir, limit, offset| {
+            titles(list_works(&conn, Filter::default(), sort, dir, limit, offset).unwrap())
         };
         assert_eq!(
-            list(WorkSort::Title, Dir::Asc, None),
+            list(WorkSort::Title, Dir::Asc, i64::MAX, 0),
             ["apple", "banana", "Cherry"]
         );
         assert_eq!(
-            list(WorkSort::Title, Dir::Desc, None),
+            list(WorkSort::Title, Dir::Desc, i64::MAX, 0),
             ["Cherry", "banana", "apple"]
         );
-        assert_eq!(
-            list(WorkSort::Recent, Dir::Desc, Some(2)),
-            ["apple", "Cherry"]
-        );
+        assert_eq!(list(WorkSort::Recent, Dir::Desc, 2, 0), ["apple", "Cherry"]);
+        assert_eq!(list(WorkSort::Title, Dir::Asc, 1, 1), ["banana"]);
         assert_eq!(count_works(&conn).unwrap(), 3);
+        assert_eq!(count_works_matching(&conn, Filter::default()).unwrap(), 3);
     }
 
     #[test]
@@ -981,12 +1022,13 @@ mod tests {
         add_work(&conn, 2, "Two", "", &[("fandom", "B")]);
 
         let names = |sort, dir| {
-            tags_of_kind(&conn, TagKind::Fandom, sort, dir)
+            tags_of_kind(&conn, TagKind::Fandom, sort, dir, i64::MAX, 0)
                 .unwrap()
                 .into_iter()
                 .map(|t| (t.name, t.count))
                 .collect::<Vec<_>>()
         };
+        assert_eq!(count_tags_of_kind(&conn, TagKind::Fandom).unwrap(), 2);
         assert_eq!(
             names(TagSort::Name, Dir::Asc),
             [("a".into(), 1), ("B".into(), 2)]
@@ -1027,9 +1069,15 @@ mod tests {
             Filter::default(),
             WorkSort::Title,
             Dir::Asc,
+            i64::MAX,
+            0,
         )
         .unwrap();
         assert_eq!(titles(works), ["One", "Two"]);
+        assert_eq!(
+            count_works_for_tag(&conn, fandom.id, Filter::default()).unwrap(),
+            2
+        );
         assert!(get_tag(&conn, 999).unwrap().is_none());
     }
 

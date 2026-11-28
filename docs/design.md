@@ -72,7 +72,7 @@ ao3-nook [-v|--verbose] <command>
 add <DIR>...      add folders to config.toml (skips ones already listed)
 remove <DIR>...   remove folders from config.toml; their works leave at the next index
 index             read the listed folders and update the database
-serve [--host HOST] [--port PORT]    start the web UI (default 127.0.0.1:8000)
+serve [--port PORT]    start the web UI on 127.0.0.1 (default port 7600)
 info              show the config, the paths, the listed folders, and what is stored (creates nothing)
 reset             delete the database
 ```
@@ -98,7 +98,7 @@ Config  ~/.config/ao3-nook/config.toml
 
 One database covers every listed folder. It lives in the data folder, not next to the HTML.
 
-`config.toml` has `dirs` (the folder list), `host`, and `port`. Nothing else.
+`config.toml` has `dirs` (the folder list) and `port`. Nothing else. An old `host` setting is ignored.
 
 Folders are stored as absolute paths. `add` requires the folder to exist. `remove` does not, so you can drop a folder you have already deleted.
 
@@ -169,21 +169,22 @@ A removed file means a removed work. A bookmark to it returns 404. Rebuilding th
 
 ## Web UI
 
-The homepage has search, random, and a short "recently added" list with a link to all works.
+`/` is the full shelf: search, filters, and a paginated list of works. Sorting and filtering use query parameters:
 
-`/works` is the full shelf. Sorting uses query parameters:
-
-- Tag lists: `sort=name|count`, `dir=asc|desc` (default: name, asc)
-- Work lists and search results: `sort=title|recent|updated|words`, `dir=asc|desc` (default: title, asc)
-- Work lists, search results, and tag pages can also be filtered: `rating=all|general|teen|mature|explicit|notrated` and `status=all|finished|progress` (default: all). `finished` means the chapter count is complete (`3/3`), `progress` is everything else (`3/?`, or no count).
+- Tag lists: `sort=name|count`, `dir=asc|desc` (default: count, desc)
+- Work lists: `sort=title|recent|updated|words`, `dir=asc|desc` (default: updated, desc)
+- Work lists can also be filtered by rating: `rating=all|general|teen|mature|explicit|notrated` (default: all).
+- Search is `/?q=…` on the same page, in one form with rating, sort, and direction. An empty `q` shows the whole shelf.
 
 `recent` means most recently added to the shelf. `updated` means last updated on AO3: the `Updated` date, else the `Completed` date, else `Published`. The parser keeps `Completed` in `updated`, because a finished multi-chapter work shows it where it showed `Updated`.
 
-Search is a simple text match on title, author, summary, and tags. It is case-insensitive for ASCII letters only. `%` and `_` in the query match themselves. `/` focuses the search box.
+Search is a simple text match on title, author, summary, and tags. It is case-insensitive for ASCII letters only. `%` and `_` in the query match themselves. `/` focuses the search box. ← and → follow the pager when a list has more than one page.
+
+**60 works per page** on the shelf and on tag pages. **100 names per page** on author, fandom, relationship, character, and tag lists. Each list shows the total count. The pager links the first and last pages and the ones around the current page, with a "go to page" box that keeps the filters. `page=1` is omitted from URLs.
 
 ```text
-GET  /  /search  /random
-GET  /works  /works/<id>  /raw/<id>
+GET  /  /random
+GET  /works/<id>  /raw/<id>
 GET  /authors  /author/<id>
 GET  /fandoms  /fandom/<id>  /relationships  /relationship/<id>
 GET  /characters  /character/<id>  /tags  /tag/<id>
@@ -217,9 +218,9 @@ The files are your own, but treat their contents as untrusted.
 - Pages are built with `maud`, which escapes text automatically. Titles, tags, and other text from the files are always passed through it, never glued into HTML by hand.
 - Every page is sent with a Content-Security-Policy that stops inline scripts, embeds, `<base>`, frames, and forms that post elsewhere: `script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'`. So the app's own JS must be in separate files, never inline. (`form-action 'self'` and not `'none'`, because the app's own search and sort forms need it.)
 - `/raw/<id>` sends the file unchanged with `Content-Security-Policy: sandbox`, so scripts in it cannot run as part of the app.
-- **This computer only.** Manage answers only a client on this computer, even when `serve` listens on a wider address. A form posted from another site is refused: the `Origin` must match the `Host`, and `Sec-Fetch-Site` must say same origin.
-- **Host names.** A page on another site can make its own name point to `127.0.0.1` (DNS rebinding) and then read the shelf as if it were that site. Its requests still carry its own name in `Host`. When `serve` listens on this computer only (`127.0.0.1`, `::1`, or `localhost`), a request whose `Host` is not `localhost`, `127.0.0.1`, or `[::1]` is refused. A request with no `Host` comes from a program, not a browser, and is let through.
-- `serve` listens on `127.0.0.1`. `--host 0.0.0.0` publishes the whole shelf to the network, and the check on host names is off, because the shelf is then reached by any name its owner uses. Manage still answers only this computer.
+- **This computer only.** Manage answers only a client on this computer. A form posted from another site is refused: the `Origin` must match the `Host`, and `Sec-Fetch-Site` must say same origin.
+- **Host names.** A page on another site can make its own name point to `127.0.0.1` (DNS rebinding) and then read the shelf as if it were that site. Its requests still carry its own name in `Host`. A request whose `Host` is not `localhost`, `127.0.0.1`, or `[::1]` is refused. A request with no `Host` comes from a program, not a browser, and is let through.
+- `serve` listens on `127.0.0.1` only. Forward the port with SSH to open the shelf from another computer.
 
 ## Out of scope
 

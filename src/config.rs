@@ -1,4 +1,5 @@
-//! `config.toml`: the folder list plus the address `serve` listens on.
+//! `config.toml`: the folder list and the port `serve` listens on.
+//! The server binds to this computer only.
 
 use std::fs;
 use std::path::{self, Path, PathBuf};
@@ -6,11 +7,13 @@ use std::path::{self, Path, PathBuf};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
+/// `serve` listens here and nowhere else.
+pub const HOST: &str = "127.0.0.1";
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub dirs: Vec<PathBuf>,
-    pub host: String,
     pub port: u16,
 }
 
@@ -18,8 +21,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             dirs: Vec::new(),
-            host: "127.0.0.1".to_string(),
-            port: 8000,
+            port: 7600,
         }
     }
 }
@@ -72,8 +74,7 @@ mod tests {
         let tmp = tempdir().unwrap();
         let config = Config::load(&tmp.path().join("config.toml")).unwrap();
         assert_eq!(config, Config::default());
-        assert_eq!(config.host, "127.0.0.1");
-        assert_eq!(config.port, 8000);
+        assert_eq!(config.port, 7600);
     }
 
     #[test]
@@ -82,10 +83,11 @@ mod tests {
         let path = tmp.path().join("nested").join("config.toml");
         let config = Config {
             dirs: vec![PathBuf::from("/some/where")],
-            host: "0.0.0.0".to_string(),
             port: 9000,
         };
         config.save(&path).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("host"), "{saved}");
         assert_eq!(Config::load(&path).unwrap(), config);
     }
 
@@ -96,8 +98,15 @@ mod tests {
         fs::write(&path, "port = 9000\n").unwrap();
         let config = Config::load(&path).unwrap();
         assert_eq!(config.port, 9000);
-        assert_eq!(config.host, "127.0.0.1");
         assert!(config.dirs.is_empty());
+    }
+
+    #[test]
+    fn an_old_host_setting_is_ignored() {
+        let tmp = tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        fs::write(&path, "host = \"0.0.0.0\"\nport = 9000\n").unwrap();
+        assert_eq!(Config::load(&path).unwrap().port, 9000);
     }
 
     #[test]

@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Pagination on the shelf and on every list page. Works use 60 per page; authors, fandoms, relationships, characters, and tags use 100. Each list shows the total count. ← and → follow the pager.
+
+### Changed
+
+- The default port is 7600.
+- The server listens on 127.0.0.1 only. `serve --host` is gone. Forward the port with SSH to open it from another computer.
+- `/` is the full shelf: search (`/?q=…`), filters, and the work list. The separate `/works` list and `/search` pages are gone.
+- Search, rating, sort, and direction sit in one Apply form. The finished / in-progress status filter is gone.
+- Author, fandom, relationship, character, and tag lists default to most works first.
+- The shelf defaults to Updated, descending.
+- The reader shows Published and Updated dates when the download has them.
+
 ## [0.3.0] - 2026-11-09
 
 ### Added
