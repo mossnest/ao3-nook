@@ -58,13 +58,13 @@
 
 :root {
   --size: 1.1875rem;
-  --width: 60rem;
+  --width: 65rem;
   --spacing: 1.75;
 }
 :root[data-size="0"] { --size: 1.0625rem; }
 :root[data-size="2"] { --size: 1.375rem; }
-:root[data-width="0"] { --width: 42rem; }
-:root[data-width="2"] { --width: 76rem; }
+:root[data-width="0"] { --width: 52rem; }
+:root[data-width="2"] { --width: 81rem; }
 :root[data-spacing="0"] { --spacing: 1.5; }
 :root[data-spacing="2"] { --spacing: 2; }
 
@@ -267,13 +267,11 @@ dl.work-tags dd { margin: 0; }
 
 .chapter-nav {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem 1.5rem;
   margin: 1rem 0;
   font-family: system-ui, sans-serif;
 }
 .chapter-nav a[rel="next"] { margin-left: auto; }
+.chapter-list { margin: 1rem 0; font-family: system-ui, sans-serif; }
 .chapter-list summary { cursor: pointer; color: var(--muted); }
 .chapter-list ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
 .chapter-list [aria-current] { font-weight: 600; }

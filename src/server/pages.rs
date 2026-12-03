@@ -338,7 +338,7 @@ pub fn work(
                         a href=(work.source_url) { "On AO3" }
                     }
                 }
-                (chapter_nav(work.id, titles, position, true))
+                (chapter_list(work.id, titles, position))
                 div class="reader-content" {
                     @if position == 1 {
                         @if let Some(notes) = &work.author_notes {
@@ -355,7 +355,7 @@ pub fn work(
                         }
                     }
                 }
-                (chapter_nav(work.id, titles, position, false))
+                (chapter_nav(work.id, titles, position))
             }
         },
     )
@@ -375,29 +375,38 @@ fn chapter_title(titles: &[String], position: usize) -> String {
     }
 }
 
-/// Previous, Next, and (when `with_list`) the list of chapters. Nothing for a one-chapter work.
-fn chapter_nav(work_id: i64, titles: &[String], position: usize, with_list: bool) -> Markup {
-    let link = |n: usize| format!("/works/{work_id}/{n}");
+fn chapter_link(work_id: i64, position: usize) -> String {
+    format!("/works/{work_id}/{position}")
+}
+
+/// The list of chapters, above the text. Nothing for a one-chapter work.
+fn chapter_list(work_id: i64, titles: &[String], position: usize) -> Markup {
+    html! {
+        @if titles.len() > 1 {
+            details class="chapter-list" {
+                summary { "Chapters (" (titles.len()) ")" }
+                ol {
+                    @for n in 1..=titles.len() {
+                        li aria-current=[(n == position).then_some("page")] {
+                            a href=(chapter_link(work_id, n)) { (chapter_title(titles, n)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Previous and Next, below the text. Nothing for a one-chapter work.
+fn chapter_nav(work_id: i64, titles: &[String], position: usize) -> Markup {
     html! {
         @if titles.len() > 1 {
             nav class="chapter-nav" {
                 @if position > 1 {
-                    a rel="prev" href=(link(position - 1)) { "← Previous" }
-                }
-                @if with_list {
-                    details class="chapter-list" {
-                        summary { "Chapters (" (titles.len()) ")" }
-                        ol {
-                            @for n in 1..=titles.len() {
-                                li aria-current=[(n == position).then_some("page")] {
-                                    a href=(link(n)) { (chapter_title(titles, n)) }
-                                }
-                            }
-                        }
-                    }
+                    a rel="prev" href=(chapter_link(work_id, position - 1)) { "← Previous" }
                 }
                 @if position < titles.len() {
-                    a rel="next" href=(link(position + 1)) { "Next →" }
+                    a rel="next" href=(chapter_link(work_id, position + 1)) { "Next →" }
                 }
             }
         }

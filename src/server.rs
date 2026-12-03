@@ -402,6 +402,7 @@ async fn manage_page(
         .map(|host| format!("http://{host}"))
         .unwrap_or_else(|| format!("http://{}:{}", config::HOST, config.port));
     let facts = vec![
+        ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
         (
             "Config".to_string(),
             state.config_path.display().to_string(),
@@ -931,6 +932,11 @@ mod tests {
             second.contains(r#"rel="next" href="/works/3/3""#),
             "{second}"
         );
+        // The list is above the text, and Previous and Next are below it.
+        let at = |needle: &str| second.find(needle).expect(needle);
+        assert!(at("Chapters (3)") < at("The second placeholder chapter."));
+        assert!(at("The second placeholder chapter.") < at(r#"rel="prev""#));
+        assert_eq!(second.matches("Chapters (").count(), 1, "{second}");
 
         let (_, _, last) = get(&shelf.app, "/works/3/3").await;
         assert!(last.contains("The third placeholder chapter."), "{last}");
@@ -1085,6 +1091,7 @@ mod tests {
             manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
         assert_eq!(status, StatusCode::OK);
         assert!(html.contains("Folders"), "{html}");
+        assert!(html.contains(env!("CARGO_PKG_VERSION")), "{html}");
         assert!(
             html.contains(&shelf.library().display().to_string()),
             "{html}"

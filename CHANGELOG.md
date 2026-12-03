@@ -4,13 +4,15 @@
 
 ### Added
 
-- One chapter per page, as on AO3: `/works/<id>/<n>`. A work with several chapters has Previous and Next links, and a list of its chapters. ← and → turn chapters.
+- One chapter per page, as on AO3: `/works/<id>/<n>`. A work with several chapters has a list of its chapters above the text, and Previous and Next below it. ← and → turn chapters.
+- Manage shows the version.
 
 ### Changed
 
 - The text of each work is stored in the database, one row per chapter, so the reader no longer opens the original file. A work whose file was deleted can be read until the next `index`.
 - `index` compares each file's modification time and size, and skips unchanged files without reading them. A new parser version makes `index` read the files again.
 - Notes and End Notes are stored as HTML. The chapter list no longer needs a script, and the "Back to top" link is gone.
+- The Width steps are now 52, 65, and 81 rem (they were 42, 60, and 76), and the default is 65 rem, about 110 characters per line.
 - The database now holds the text of your library, so it is about as large as the library's text.
 - The database schema changed. Run `ao3-nook reset`, then `ao3-nook index`.
 

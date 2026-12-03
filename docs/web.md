@@ -32,7 +32,7 @@ GET  /static/style.css  settings.js
 
 ## Manage
 
-`/manage` lists the library folders, adds and removes them, and runs `index`. It also shows the paths and counts from `info`.
+`/manage` lists the library folders, adds and removes them, and runs `index`. It also shows the version, and the paths and counts from `info`.
 
 - The forms post and then redirect back. A path has to be absolute, and the folder has to exist.
 - Removing a folder leaves its works on the shelf until the next index, and leaves the files where they are. With no folders, Index clears the shelf.

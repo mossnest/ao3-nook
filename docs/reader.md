@@ -10,17 +10,16 @@ Top to bottom:
 
 1. Title, author, and short facts: Published, Updated, words, chapters, and language, joined by " · ".
 2. The work's summary and tags. Authors, fandoms, relationships, and characters link to their pages. Links to the original file and to AO3 follow.
-3. For a work with two or more chapters: the chapter links (see below).
+3. For a work with two or more chapters: the list of chapters (see below).
 4. The work's Notes, on the first chapter only.
 5. The chapter: its title (only when the work has two or more chapters), then its text, unchanged.
 6. The work's End Notes, on the last chapter only.
-7. Previous and Next again.
-
+7. For a work with two or more chapters: Previous and Next.
 Reading is one chapter per page, as on AO3. An "Entire work" option is planned and is not part of this version.
 
 ### Chapter links
 
-A work with one chapter has none. Otherwise the top has Previous, a closed "Chapters (N)" list of every chapter title, and Next. The bottom has Previous and Next. The list is a `<details>` element, so it needs no script, and the chapter on screen is in bold. The first chapter has no Previous, and the last has no Next. The links carry `rel="prev"` and `rel="next"`, so ← and → follow them the same way they follow the pager.
+A work with one chapter has none. Otherwise the top has a closed "Chapters (N)" list of every chapter title, to pick a chapter by name, and the bottom has Previous and Next, for when a chapter is finished. The list is a `<details>` element, so it needs no script, and the chapter on screen is in bold. The first chapter has no Previous, and the last has no Next. The links carry `rel="prev"` and `rel="next"`, so ← and → follow them the same way they follow the pager.
 
 A chapter with no title is called "Chapter N", in the list and above its text.
 
@@ -32,7 +31,7 @@ A panel in the header, opened with `Aa`. The choices are saved in the browser (`
 | --- | --- |
 | Theme | Paper (default), White, Sepia, AO3, Night |
 | Text size | three steps |
-| Width | three steps |
+| Width | 52, 65 (default), and 81 rem: about 88, 109, and 136 characters per line at the default text size |
 | Spacing | three steps |
 
 ## Other keys
