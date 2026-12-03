@@ -4,7 +4,6 @@ mod indexer;
 mod maintenance;
 mod parser;
 mod paths;
-mod reader;
 mod server;
 
 use std::path::PathBuf;

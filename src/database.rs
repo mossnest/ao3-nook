@@ -8,18 +8,20 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, Row, named_params};
 use serde::{Deserialize, Serialize};
 
-use crate::parser::{ParsedWork, TagKind};
+use crate::parser::{Chapter, ParsedWork, TagKind};
 
 /// Bump when `SCHEMA` changes. There are no migrations: the user runs `reset`
 /// and then `index` again.
-const SCHEMA_VERSION: i64 = 3;
+const SCHEMA_VERSION: i64 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE works (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ao3_id INTEGER NOT NULL UNIQUE,
     path TEXT NOT NULL UNIQUE,
-    content_hash TEXT NOT NULL,
+    mtime INTEGER NOT NULL,
+    size INTEGER NOT NULL,
+    parser_version INTEGER NOT NULL,
     title TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
@@ -33,7 +35,17 @@ CREATE TABLE works (
     series TEXT NOT NULL DEFAULT '',
     collections TEXT NOT NULL DEFAULT '',
     author_notes TEXT,
+    end_notes TEXT,
     added_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The text of each work, from 1. The reader never opens the original file.
+CREATE TABLE chapters (
+    work_id INTEGER NOT NULL REFERENCES works(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    html TEXT NOT NULL,
+    PRIMARY KEY (work_id, position)
 );
 
 CREATE TABLE tags (
@@ -80,21 +92,34 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// The file a work was read from, and the parser that read it. If all three are the
+/// same, reading the file again would give the same work. `mtime` is in nanoseconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stamp {
+    pub mtime: i64,
+    pub size: i64,
+    pub parser_version: i64,
+}
+
 /// What the database remembers about the file at a path.
 pub struct StoredWork {
     pub ao3_id: i64,
-    pub content_hash: String,
+    pub stamp: Stamp,
 }
 
 pub fn stored_work_at_path(conn: &Connection, path: &str) -> Result<Option<StoredWork>> {
     let stored = conn
         .query_row(
-            "SELECT ao3_id, content_hash FROM works WHERE path = ?1",
+            "SELECT ao3_id, mtime, size, parser_version FROM works WHERE path = ?1",
             [path],
             |row| {
                 Ok(StoredWork {
                     ao3_id: row.get(0)?,
-                    content_hash: row.get(1)?,
+                    stamp: Stamp {
+                        mtime: row.get(1)?,
+                        size: row.get(2)?,
+                        parser_version: row.get(3)?,
+                    },
                 })
             },
         )
@@ -112,13 +137,9 @@ pub fn delete_other_work_at_path(conn: &Connection, path: &str, ao3_id: i64) -> 
     Ok(())
 }
 
-/// Adds the work, or updates the one with the same `ao3_id`. Returns `true` if it is new.
-pub fn upsert_work(
-    conn: &Connection,
-    path: &str,
-    content_hash: &str,
-    work: &ParsedWork,
-) -> Result<bool> {
+/// Adds the work, or updates the one with the same `ao3_id`, with its tags and chapters.
+/// Returns `true` if it is new.
+pub fn upsert_work(conn: &Connection, path: &str, stamp: Stamp, work: &ParsedWork) -> Result<bool> {
     let existed: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM works WHERE ao3_id = ?1)",
         [work.ao3_id],
@@ -126,17 +147,19 @@ pub fn upsert_work(
     )?;
     let work_id: i64 = conn.query_row(
         "INSERT INTO works (
-             ao3_id, path, content_hash, title, author, summary, source_url,
+             ao3_id, path, mtime, size, parser_version, title, author, summary, source_url,
              published, updated, rating, language, words, chapters,
-             series, collections, author_notes
+             series, collections, author_notes, end_notes
          ) VALUES (
-             :ao3_id, :path, :content_hash, :title, :author, :summary, :source_url,
+             :ao3_id, :path, :mtime, :size, :parser_version, :title, :author, :summary, :source_url,
              :published, :updated, :rating, :language, :words, :chapters,
-             :series, :collections, :author_notes
+             :series, :collections, :author_notes, :end_notes
          )
          ON CONFLICT (ao3_id) DO UPDATE SET
              path = excluded.path,
-             content_hash = excluded.content_hash,
+             mtime = excluded.mtime,
+             size = excluded.size,
+             parser_version = excluded.parser_version,
              title = excluded.title,
              author = excluded.author,
              summary = excluded.summary,
@@ -149,12 +172,15 @@ pub fn upsert_work(
              chapters = excluded.chapters,
              series = excluded.series,
              collections = excluded.collections,
-             author_notes = excluded.author_notes
+             author_notes = excluded.author_notes,
+             end_notes = excluded.end_notes
          RETURNING id",
         named_params! {
             ":ao3_id": work.ao3_id,
             ":path": path,
-            ":content_hash": content_hash,
+            ":mtime": stamp.mtime,
+            ":size": stamp.size,
+            ":parser_version": stamp.parser_version,
             ":title": work.title,
             ":author": work.authors.join(", "),
             ":summary": work.summary,
@@ -168,11 +194,24 @@ pub fn upsert_work(
             ":series": work.series.join(" | "),
             ":collections": work.collections.join(" | "),
             ":author_notes": work.author_notes,
+            ":end_notes": work.end_notes,
         },
         |row| row.get(0),
     )?;
     replace_tags(conn, work_id, work)?;
+    replace_chapters(conn, work_id, &work.chapter_list)?;
     Ok(!existed)
+}
+
+fn replace_chapters(conn: &Connection, work_id: i64, chapters: &[Chapter]) -> Result<()> {
+    conn.execute("DELETE FROM chapters WHERE work_id = ?1", [work_id])?;
+    let mut insert = conn.prepare_cached(
+        "INSERT INTO chapters (work_id, position, title, html) VALUES (?1, ?2, ?3, ?4)",
+    )?;
+    for (index, chapter) in chapters.iter().enumerate() {
+        insert.execute((work_id, index as i64 + 1, &chapter.title, &chapter.html))?;
+    }
+    Ok(())
 }
 
 /// Authors are stored as tags of type `author`, so they can be browsed.
@@ -382,7 +421,6 @@ pub struct WorkItem {
 #[derive(Debug)]
 pub struct Work {
     pub id: i64,
-    pub path: String,
     pub title: String,
     pub author: String,
     pub summary: String,
@@ -391,7 +429,11 @@ pub struct Work {
     pub updated: Option<String>,
     pub language: Option<String>,
     pub words: Option<i64>,
+    /// The stats text, such as `3/?`. The chapters themselves are in the `chapters` table.
     pub chapters: Option<String>,
+    /// HTML.
+    pub author_notes: Option<String>,
+    pub end_notes: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -656,28 +698,52 @@ pub fn work_tags(conn: &Connection, work_id: i64) -> Result<Vec<TagRef>> {
 pub fn get_work(conn: &Connection, work_id: i64) -> Result<Option<Work>> {
     let work = conn
         .query_row(
-            "SELECT id, path, title, author, summary, source_url,
-                    published, updated, language, words, chapters
+            "SELECT id, title, author, summary, source_url,
+                    published, updated, language, words, chapters, author_notes, end_notes
              FROM works WHERE id = ?1",
             [work_id],
             |row| {
                 Ok(Work {
                     id: row.get(0)?,
-                    path: row.get(1)?,
-                    title: row.get(2)?,
-                    author: row.get(3)?,
-                    summary: row.get(4)?,
-                    source_url: row.get(5)?,
-                    published: row.get(6)?,
-                    updated: row.get(7)?,
-                    language: row.get(8)?,
-                    words: row.get(9)?,
-                    chapters: row.get(10)?,
+                    title: row.get(1)?,
+                    author: row.get(2)?,
+                    summary: row.get(3)?,
+                    source_url: row.get(4)?,
+                    published: row.get(5)?,
+                    updated: row.get(6)?,
+                    language: row.get(7)?,
+                    words: row.get(8)?,
+                    chapters: row.get(9)?,
+                    author_notes: row.get(10)?,
+                    end_notes: row.get(11)?,
                 })
             },
         )
         .optional()?;
     Ok(work)
+}
+
+/// The title of each chapter, in order. A title may be empty.
+pub fn chapter_titles(conn: &Connection, work_id: i64) -> Result<Vec<String>> {
+    query_vec(
+        conn,
+        "SELECT title FROM chapters WHERE work_id = ?1 ORDER BY position",
+        [work_id],
+        |row| row.get(0),
+    )
+}
+
+/// The HTML of chapter `position` (counted from 1).
+pub fn chapter_html(conn: &Connection, work_id: i64, position: usize) -> Result<Option<String>> {
+    let html = conn
+        .query_row(
+            "SELECT html FROM chapters WHERE work_id = ?1 AND position = ?2",
+            // A number too large for `i64` becomes negative, and finds nothing.
+            (work_id, position as i64),
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(html)
 }
 
 pub fn work_path(conn: &Connection, work_id: i64) -> Result<Option<String>> {
@@ -713,8 +779,8 @@ mod tests {
 
     fn insert_work(conn: &Connection, ao3_id: i64, path: &str) -> i64 {
         conn.execute(
-            "INSERT INTO works (ao3_id, path, content_hash, title, source_url)
-             VALUES (?1, ?2, 'hash', 'A Title', 'https://archiveofourown.org/works/1')",
+            "INSERT INTO works (ao3_id, path, mtime, size, parser_version, title, source_url)
+             VALUES (?1, ?2, 0, 0, 0, 'A Title', 'https://archiveofourown.org/works/1')",
             (ao3_id, path),
         )
         .unwrap();
@@ -791,6 +857,38 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_work_deletes_its_chapters() {
+        let (_tmp, conn) = open_temp();
+        let work_id = insert_work(&conn, 1, "/a.html");
+        let other_id = insert_work(&conn, 2, "/b.html");
+        let chapters = [
+            Chapter {
+                title: "One".into(),
+                html: "<p>First</p>".into(),
+            },
+            Chapter {
+                title: String::new(),
+                html: "<p>Second</p>".into(),
+            },
+        ];
+        replace_chapters(&conn, work_id, &chapters).unwrap();
+        replace_chapters(&conn, other_id, &chapters[..1]).unwrap();
+
+        assert_eq!(chapter_titles(&conn, work_id).unwrap(), ["One", ""]);
+        let second = chapter_html(&conn, work_id, 2).unwrap();
+        assert_eq!(second.as_deref(), Some("<p>Second</p>"));
+        assert_eq!(chapter_html(&conn, work_id, 3).unwrap(), None);
+
+        // Saving again replaces the old chapters.
+        replace_chapters(&conn, work_id, &chapters[..1]).unwrap();
+        assert_eq!(chapter_titles(&conn, work_id).unwrap(), ["One"]);
+
+        conn.execute("DELETE FROM works WHERE id = ?1", [work_id])
+            .unwrap();
+        assert_eq!(count(&conn, "chapters"), 1);
+    }
+
+    #[test]
     fn work_ids_are_never_reused() {
         let (_tmp, conn) = open_temp();
         let first = insert_work(&conn, 1, "/a.html");
@@ -805,8 +903,8 @@ mod tests {
         insert_work(&conn, 1, "/a.html");
         let insert = |ao3_id: i64, path: &str| {
             conn.execute(
-                "INSERT INTO works (ao3_id, path, content_hash, title, source_url)
-                 VALUES (?1, ?2, 'h', 't', 'u')",
+                "INSERT INTO works (ao3_id, path, mtime, size, parser_version, title, source_url)
+                 VALUES (?1, ?2, 0, 0, 0, 't', 'u')",
                 (ao3_id, path),
             )
         };
@@ -836,8 +934,8 @@ mod tests {
         tags: &[(&str, &str)],
     ) -> i64 {
         conn.execute(
-            "INSERT INTO works (ao3_id, path, content_hash, title, author, summary, source_url, added_at)
-             VALUES (?1, ?2, 'h', ?3, 'Someone', ?4, 'u', ?5)",
+            "INSERT INTO works (ao3_id, path, mtime, size, parser_version, title, author, summary, source_url, added_at)
+             VALUES (?1, ?2, 0, 0, 0, ?3, 'Someone', ?4, 'u', ?5)",
             (n, format!("/{n}.html"), title, summary, format!("2026-01-0{n} 00:00:00")),
         )
         .unwrap();

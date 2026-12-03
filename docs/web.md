@@ -1,0 +1,56 @@
+# Web: routes, the shelf, Manage, and safety
+
+`serve` starts a small web server at `http://127.0.0.1:7600`. The reader and its script are in [reader.md](reader.md).
+
+## Routes
+
+```text
+GET  /?q=&rating=&sort=&dir=&page=1
+GET  /random
+GET  /works/<id>  /works/<id>/<n>          chapter 1, or chapter n
+GET  /raw/<id>                             the original file
+GET  /authors  /author/<id>
+GET  /fandoms  /fandom/<id>  /relationships  /relationship/<id>
+GET  /characters  /character/<id>  /tags  /tag/<id>
+GET  /manage                               this computer only
+POST /manage/add  /manage/remove  /manage/index       this computer only
+GET  /static/style.css  settings.js
+```
+
+## The shelf
+
+`/` is the full shelf: one form with search, rating, sort, and direction, applied with a button, and a paginated list of works. An empty `q` shows everything.
+
+- Work lists: `sort=title|recent|updated|words`, `dir=asc|desc`. Default: updated, descending. `recent` means most recently added to the shelf. `updated` means last updated on AO3.
+- `rating=all|general|teen|mature|explicit|notrated`. Default: any rating.
+- Tag lists (authors, fandoms, relationships, characters, tags): `sort=name|count`, `dir=asc|desc`. Default: most works first.
+- Tag pages (`/fandom/<id>` and the rest) are the same work list, limited to that tag, with the same rating and sort but no search box.
+- Search is a text match on title, author, summary, and tags. It is case-insensitive for ASCII only. `%` and `_` match themselves.
+- **60 works per page** on the shelf and on tag pages. **100 names per page** on the tag lists. Each list shows its total. The pager links the first and last pages and the ones around the current page, with a "go to page" box that keeps the filters. `page=1` is left out of URLs.
+- `/` focuses the search box. ← and → follow the pager.
+- `/random` redirects to a random work.
+
+## Manage
+
+`/manage` lists the library folders, adds and removes them, and runs `index`. It also shows the paths and counts from `info`.
+
+- The forms post and then redirect back. A path has to be absolute, and the folder has to exist.
+- Removing a folder leaves its works on the shelf until the next index, and leaves the files where they are. With no folders, Index clears the shelf.
+- While an index runs, the button says Indexing…. If it fails, such as for a listed folder that is gone, the reason is shown and nothing changes. An empty shelf links here.
+- Clearing the database stays `ao3-nook reset`, after stopping the server.
+
+## `/raw/<id>`
+
+The original file, unchanged, for HTML. It is sent with `Content-Security-Policy: sandbox`, so scripts in it cannot run as part of the app. If the file is gone, the answer is 404. Reading a work does not need the file.
+
+## Safety
+
+The files are your own, but their contents are untrusted. The server also assumes that any web page open in your browser may try to talk to it.
+
+- Pages are built with `maud`, which escapes text. Titles, tags, and other text from the files always go through it, never glued into HTML by hand.
+- Chapter HTML is stored and shown unchanged. The policy below is what stops it from running anything.
+- Every page is sent with `Content-Security-Policy: script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'`. So the app's own script is a separate file, never inline. (`form-action 'self'` and not `'none'`, because the app's own forms need it.)
+- **This computer only.** Manage answers only a client on this computer. A form posted from another site is refused: the `Origin` must match the `Host`, and `Sec-Fetch-Site` must say same origin.
+- **Host names.** A page on another site can make its own name point to `127.0.0.1` (DNS rebinding) and then read the shelf as if it were that site. Its requests still carry its own name in `Host`. A request whose `Host` is not `localhost`, `127.0.0.1`, or `[::1]` is refused. A request with no `Host` comes from a program, not a browser, and is let through.
+- `serve` listens on `127.0.0.1` only. There is no option to change it and no login. From another computer, forward the port: `ssh -L 7600:127.0.0.1:7600 user@this-computer`, then open `http://127.0.0.1:7600` there. The tunnel arrives as this computer, so it can also open Manage.
+- A reverse proxy on this computer looks like this computer to the server. Do not put one in front of it unless Manage is meant to be reachable through it.

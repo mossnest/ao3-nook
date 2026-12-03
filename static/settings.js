@@ -1,7 +1,7 @@
 // Appearance settings: theme, text size, width, and line spacing.
 // They are saved in this browser and apply to every page. The values are set as
 // data-* attributes on <html> and style.css does the rest.
-// It also adds the chapter list to the reader, and `/` focuses Search.
+// It also focuses Search on `/`, and turns pages and chapters with the arrow keys.
 (() => {
   const KEY = "ao3-nook-appearance";
   const defaults = { theme: "paper", size: "1", width: "1", spacing: "1" };
@@ -52,38 +52,6 @@
 
     show();
 
-    // A work with several chapters gets a list of them above the text, and a
-    // link back to it below.
-    const content = document.querySelector(".reader-content");
-    const headings = content ? content.querySelectorAll("h2.heading") : [];
-    if (headings.length >= 2) {
-      const list = document.createElement("ol");
-      headings.forEach((heading, index) => {
-        heading.id = `nook-chapter-${index + 1}`;
-        const link = document.createElement("a");
-        link.href = `#${heading.id}`;
-        link.textContent = heading.textContent;
-        const item = document.createElement("li");
-        item.append(link);
-        list.append(item);
-      });
-      const summary = document.createElement("summary");
-      summary.textContent = `Chapters (${headings.length})`;
-      const chapters = document.createElement("details");
-      chapters.className = "chapter-list";
-      chapters.append(summary, list);
-
-      const back = document.createElement("a");
-      back.href = "#";
-      back.textContent = "Back to top";
-      const footer = document.createElement("p");
-      footer.className = "back-to-top";
-      footer.append(back);
-
-      content.before(chapters);
-      content.after(footer);
-    }
-
     // The index request can take a while. Say so until the result comes back.
     document.querySelector("form.index")?.addEventListener("submit", (event) => {
       const button = event.currentTarget.querySelector("button");
@@ -92,7 +60,7 @@
     });
   });
 
-  // `/` focuses Search. ← and → follow the pager when not editing a field.
+  // `/` focuses Search. ← and → follow the pager, or the chapter links, when not editing a field.
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     if (event.target.matches("input, select, textarea")) return;
@@ -106,7 +74,7 @@
     }
     const rel = event.key === "ArrowLeft" ? "prev" : event.key === "ArrowRight" ? "next" : "";
     if (!rel) return;
-    const link = document.querySelector(`.pager a[rel="${rel}"]`);
+    const link = document.querySelector(`.pager a[rel="${rel}"], .chapter-nav a[rel="${rel}"]`);
     if (!link) return;
     event.preventDefault();
     location.assign(link.href);

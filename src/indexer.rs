@@ -2,15 +2,17 @@
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
+use std::fmt::Display;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
-use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 
-use crate::database;
+use crate::database::{self, Stamp};
 use crate::parser;
 
 #[derive(Debug, Default, PartialEq)]
@@ -59,47 +61,40 @@ fn index_file(
     summary: &mut Summary,
 ) -> Result<()> {
     let path_str = path_str(path);
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            warn!("Skipped {path_str}: {error}");
-            summary.skipped += 1;
-            return Ok(());
-        }
+    // The stamp is taken before the file is read. A file that changes in between is read
+    // again by the next run, instead of keeping the stamp of text it does not hold.
+    let stamp = match stamp_of(path) {
+        Ok(stamp) => stamp,
+        Err(error) => return skip(summary, &path_str, error),
     };
-    let content_hash = sha256_hex(&bytes);
 
     if let Some(stored) = database::stored_work_at_path(tx, &path_str)?
-        && stored.content_hash == content_hash
+        && stored.stamp == stamp
     {
         seen_ids.insert(stored.ao3_id);
         summary.unchanged += 1;
         return Ok(());
     }
 
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) => return skip(summary, &path_str, error),
+    };
     let work = match std::str::from_utf8(&bytes)
         .context("not UTF-8")
         .and_then(parser::parse)
     {
         Ok(work) => work,
-        Err(error) => {
-            warn!("Skipped {path_str}: {error:#}");
-            summary.skipped += 1;
-            return Ok(());
-        }
+        Err(error) => return skip(summary, &path_str, format!("{error:#}")),
     };
     // The earlier path wins, so the result is the same on every run.
     if !seen_ids.insert(work.ao3_id) {
-        warn!(
-            "Skipped {path_str}: work {} is already indexed from another file",
-            work.ao3_id
-        );
-        summary.skipped += 1;
-        return Ok(());
+        let reason = format!("work {} is already indexed from another file", work.ao3_id);
+        return skip(summary, &path_str, reason);
     }
 
     database::delete_other_work_at_path(tx, &path_str, work.ao3_id)?;
-    if database::upsert_work(tx, &path_str, &content_hash, &work)? {
+    if database::upsert_work(tx, &path_str, stamp, &work)? {
         info!("Added: {} ({path_str})", work.title);
         summary.added += 1;
     } else {
@@ -107,6 +102,25 @@ fn index_file(
         summary.updated += 1;
     }
     Ok(())
+}
+
+fn skip(summary: &mut Summary, path: &str, reason: impl Display) -> Result<()> {
+    warn!("Skipped {path}: {reason}");
+    summary.skipped += 1;
+    Ok(())
+}
+
+fn stamp_of(path: &Path) -> io::Result<Stamp> {
+    let metadata = fs::metadata(path)?;
+    let mtime = metadata
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos() as i64);
+    Ok(Stamp {
+        mtime,
+        size: metadata.len() as i64,
+        parser_version: parser::VERSION,
+    })
 }
 
 /// Every `.html` / `.htm` file under the folders, sorted, without duplicates.
@@ -145,15 +159,11 @@ fn path_str(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::time::Duration;
+
     use super::*;
     use tempfile::{TempDir, tempdir};
 
@@ -161,11 +171,16 @@ mod tests {
     const PLURALS_WIP: &str = include_str!("../tests/fixtures/html/plurals_wip.html");
     const ANONYMOUS: &str = include_str!("../tests/fixtures/html/anonymous.html");
 
+    /// The file time of the first `write` of a test.
+    const FIRST_WRITE: u64 = 1_000_000;
+
     /// A temp folder with a `library` folder to index and a database.
     struct Setup {
         _tmp: TempDir,
         library: PathBuf,
         conn: Connection,
+        /// The file time, in seconds, of the next `write`.
+        clock: Cell<u64>,
     }
 
     fn setup() -> Setup {
@@ -177,14 +192,27 @@ mod tests {
             _tmp: tmp,
             library,
             conn,
+            clock: Cell::new(FIRST_WRITE),
         }
     }
 
     impl Setup {
+        /// Writes a file with a file time of its own, since two writes in a row can
+        /// get the same one.
         fn write(&self, name: &str, html: &str) {
             let path = self.library.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, html).unwrap();
+            self.set_mtime(name, self.clock.replace(self.clock.get() + 1));
+        }
+
+        fn set_mtime(&self, name: &str, seconds: u64) {
+            let file = fs::File::options()
+                .write(true)
+                .open(self.library.join(name))
+                .unwrap();
+            file.set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
         }
 
         fn index(&mut self) -> Summary {
@@ -305,6 +333,65 @@ mod tests {
     }
 
     #[test]
+    fn a_file_with_the_same_time_and_size_is_not_read_again() {
+        let mut s = setup();
+        s.write("a.html", BASIC);
+        s.index();
+
+        // Same length, and the file time of the first write.
+        s.write(
+            "a.html",
+            &BASIC.replace("Example One-Shot", "Renamed One-Shot"),
+        );
+        s.set_mtime("a.html", FIRST_WRITE);
+        let summary = s.index();
+
+        assert_eq!((summary.updated, summary.unchanged), (0, 1));
+        let title: String = s
+            .conn
+            .query_row("SELECT title FROM works", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(title, "Example One-Shot");
+    }
+
+    #[test]
+    fn a_new_parser_version_reads_the_files_again() {
+        let mut s = setup();
+        s.write("a.html", BASIC);
+        s.index();
+
+        s.conn
+            .execute("UPDATE works SET parser_version = parser_version - 1", [])
+            .unwrap();
+        let summary = s.index();
+        assert_eq!((summary.updated, summary.unchanged), (1, 0));
+        assert_eq!(s.index().unchanged, 1);
+    }
+
+    #[test]
+    fn stores_the_chapters_and_replaces_them_when_the_file_changes() {
+        let mut s = setup();
+        s.write("wip.html", PLURALS_WIP);
+        s.index();
+        assert_eq!(s.count("chapters"), 3);
+
+        s.write(
+            "wip.html",
+            &PLURALS_WIP.replace("The second placeholder chapter.", "Changed text."),
+        );
+        s.index();
+
+        assert_eq!(s.count("chapters"), 3);
+        let html: String = s
+            .conn
+            .query_row("SELECT html FROM chapters WHERE position = 2", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(html.contains("Changed text."), "{html}");
+    }
+
+    #[test]
     fn a_removed_file_removes_its_work_and_unused_tags() {
         let mut s = setup();
         s.write("basic.html", BASIC);
@@ -329,6 +416,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(orphans, 0);
+        assert_eq!(s.count("chapters"), 1);
     }
 
     #[test]

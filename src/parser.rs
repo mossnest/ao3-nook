@@ -3,6 +3,10 @@
 use anyhow::{Context, Result};
 use scraper::{ElementRef, Html, Selector};
 
+/// Stored with each work. Bump it when a change to this file would give a different
+/// result for the same HTML, so that `index` reads those files again.
+pub const VERSION: i64 = 1;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TagKind {
     Author,
@@ -51,6 +55,14 @@ pub struct Tag {
     pub name: String,
 }
 
+/// One chapter as the reader shows it. The HTML is kept as it is in the file.
+#[derive(Debug, Default, PartialEq)]
+pub struct Chapter {
+    /// Empty when the work has no chapter titles.
+    pub title: String,
+    pub html: String,
+}
+
 #[derive(Debug)]
 pub struct ParsedWork {
     pub ao3_id: i64,
@@ -58,7 +70,11 @@ pub struct ParsedWork {
     pub title: String,
     pub authors: Vec<String>,
     pub summary: String,
+    /// The work's Notes and End Notes, as HTML.
     pub author_notes: Option<String>,
+    pub end_notes: Option<String>,
+    /// The chapters in order. Never empty.
+    pub chapter_list: Vec<Chapter>,
     /// Everything except authors: rating, warnings, categories, fandoms, and so on.
     pub tags: Vec<Tag>,
     pub rating: Option<String>,
@@ -124,7 +140,9 @@ pub fn parse(html: &str) -> Result<ParsedWork> {
         title,
         authors: authors(meta),
         summary: labeled_blockquote(meta, "Summary").unwrap_or_default(),
-        author_notes: labeled_blockquote(meta, "Notes").filter(|s| !s.is_empty()),
+        author_notes: labeled_html(meta, "Notes"),
+        end_notes: first(document, "#endnotes").and_then(|end| labeled_html(end, "End Notes")),
+        chapter_list: chapters(document),
         tags,
         rating,
         language,
@@ -229,7 +247,7 @@ fn ao3_id(source_url: &str) -> Option<i64> {
 }
 
 /// The blockquote after a `<p>` that says `label` (`Summary`, `Notes`, `End Notes`).
-pub fn labeled_block<'a>(scope: ElementRef<'a>, label: &str) -> Option<ElementRef<'a>> {
+fn labeled_block<'a>(scope: ElementRef<'a>, label: &str) -> Option<ElementRef<'a>> {
     let heading = scope.select(&selector("p")).find(|p| text(*p) == label)?;
     next_sibling(heading, "blockquote")
 }
@@ -243,6 +261,62 @@ fn labeled_blockquote(meta: ElementRef, label: &str) -> Option<String> {
         .filter(|line| !line.is_empty())
         .collect();
     Some(lines.join("\n"))
+}
+
+/// The HTML inside `labeled_block`. `None` when there is none, such as a "Notes"
+/// label that only points to the end of the work.
+fn labeled_html(scope: ElementRef, label: &str) -> Option<String> {
+    let html = labeled_block(scope, label)?.inner_html().trim().to_string();
+    Some(html).filter(|html| !html.is_empty())
+}
+
+/// The chapters of a download. Inside `#chapters`, a chapter starts at each
+/// `div.meta.group` (its heading, and its own summary and notes) and runs until the next
+/// one. Its title is the heading's text, and the heading itself is left out. A work with
+/// one chapter has no such group: the `h2.toc-heading` there repeats the work's title and
+/// is left out too. Without `#chapters`, the whole body is one chapter.
+fn chapters(document: ElementRef) -> Vec<Chapter> {
+    let Some(container) = first(document, "#chapters") else {
+        let html = first(document, "body").map(|body| body.inner_html().trim().to_string());
+        return vec![Chapter {
+            title: String::new(),
+            html: html.unwrap_or_default(),
+        }];
+    };
+
+    let mut chapters: Vec<Chapter> = Vec::new();
+    for child in container.children().filter_map(ElementRef::wrap) {
+        if has_classes(child, &["meta", "group"]) {
+            let heading = first(child, "h2");
+            let mut html = child.inner_html();
+            if let Some(heading) = heading {
+                html = html.replacen(&heading.html(), "", 1);
+            }
+            chapters.push(Chapter {
+                title: heading.map(text).unwrap_or_default(),
+                html: html.trim().to_string(),
+            });
+        } else if has_classes(child, &["toc-heading"]) {
+            continue;
+        } else if let Some(chapter) = chapters.last_mut() {
+            chapter.html += &child.html();
+        } else {
+            chapters.push(Chapter {
+                title: String::new(),
+                html: child.html(),
+            });
+        }
+    }
+    if chapters.is_empty() {
+        chapters.push(Chapter::default());
+    }
+    chapters
+}
+
+fn has_classes(element: ElementRef, classes: &[&str]) -> bool {
+    classes
+        .iter()
+        .all(|class| element.value().classes().any(|c| c == *class))
 }
 
 /// The word after `label` in the stats text: `Words:` gives `500` in `Words: 500 Chapters: 1/1`.
@@ -275,7 +349,16 @@ mod tests {
             assert!(work.source_url.contains("/works/"));
             assert!(!work.authors.is_empty());
             assert!(work.rating.is_some());
+            assert!(!work.chapter_list.is_empty());
         }
+    }
+
+    /// A minimal download: `notes` inside the preface, then `after` the preface.
+    fn download(notes: &str, after: &str) -> String {
+        format!(
+            r#"<div id="preface"><a href="https://archiveofourown.org/works/9">w</a>
+            <div class="meta"><h1>T</h1>{notes}</div></div>{after}"#
+        )
     }
 
     #[test]
@@ -346,6 +429,96 @@ mod tests {
         assert_eq!(work.collections, ["Example Collection"]);
         let notes = work.author_notes.unwrap();
         assert!(notes.to_lowercase().contains("placeholder author notes"));
+        assert_eq!(work.end_notes, None);
+    }
+
+    #[test]
+    fn a_one_chapter_work_has_one_untitled_chapter() {
+        let work = parse(BASIC).unwrap();
+        let [chapter] = &work.chapter_list[..] else {
+            panic!("{:?}", work.chapter_list);
+        };
+        assert_eq!(chapter.title, "");
+        assert!(chapter.html.contains("Character A made tea"));
+        // The title that AO3 repeats above the text is left out.
+        assert!(!chapter.html.contains("toc-heading"));
+        assert!(!chapter.html.contains("Example One-Shot"));
+    }
+
+    #[test]
+    fn chapters_start_at_each_heading_and_keep_their_own_notes() {
+        let work = parse(PLURALS_WIP).unwrap();
+        let titles: Vec<&str> = work.chapter_list.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Chapter 1: Example Beginning",
+                "Chapter 2: Example Middle",
+                "Chapter 3"
+            ]
+        );
+
+        let [first, second, third] = &work.chapter_list[..] else {
+            panic!("{:?}", work.chapter_list);
+        };
+        assert!(first.html.contains("The first placeholder chapter."));
+        assert!(!first.html.contains("second placeholder"));
+        // The heading is the title, not part of the text. Notes stay before the text.
+        assert!(!second.html.contains("Example Middle"));
+        let position = |text: &str| second.html.find(text).unwrap();
+        assert!(position("Placeholder chapter summary.") < position("Placeholder chapter notes."));
+        assert!(
+            position("Placeholder chapter notes.") < position("The second placeholder chapter.")
+        );
+        assert!(third.html.contains("The third placeholder chapter."));
+    }
+
+    #[test]
+    fn without_chapters_the_body_is_one_chapter() {
+        let work = parse(ANONYMOUS).unwrap();
+        let [chapter] = &work.chapter_list[..] else {
+            panic!("{:?}", work.chapter_list);
+        };
+        assert!(chapter.html.contains("Posted originally"));
+    }
+
+    #[test]
+    fn chapter_html_is_kept_as_it_is() {
+        let html = download(
+            "",
+            r#"<div id="chapters"><div class="userstuff"><p onclick="x()">Hi <script>1</script></p></div></div>"#,
+        );
+        let work = parse(&html).unwrap();
+        assert_eq!(
+            work.chapter_list[0].html,
+            r#"<div class="userstuff"><p onclick="x()">Hi <script>1</script></p></div>"#
+        );
+    }
+
+    #[test]
+    fn notes_and_end_notes_are_kept_as_html() {
+        let html = download(
+            r#"<p>Notes</p><blockquote class="userstuff"><p>Top <b>note</b></p></blockquote>"#,
+            r#"<div id="chapters"><div class="userstuff"><p>Story</p></div></div>
+            <div id="afterword"><div class="meta"><div id="endnotes">
+              <p>End Notes</p><blockquote class="userstuff"><p>Bottom note</p></blockquote>
+            </div></div></div>"#,
+        );
+        let work = parse(&html).unwrap();
+        assert_eq!(work.author_notes.as_deref(), Some("<p>Top <b>note</b></p>"));
+        assert_eq!(work.end_notes.as_deref(), Some("<p>Bottom note</p>"));
+    }
+
+    #[test]
+    fn a_notes_label_that_only_points_to_the_end_notes_has_no_notes() {
+        let html = download(
+            r##"<p>Notes</p><div class="endnote-link">See the end of the work for <a href="#endnotes">notes</a></div>"##,
+            r#"<div id="chapters"><div class="userstuff"><p>Story</p></div></div>
+            <div id="endnotes"><p>End Notes</p><blockquote><p>Bottom note</p></blockquote></div>"#,
+        );
+        let work = parse(&html).unwrap();
+        assert_eq!(work.author_notes, None);
+        assert_eq!(work.end_notes.as_deref(), Some("<p>Bottom note</p>"));
     }
 
     #[test]

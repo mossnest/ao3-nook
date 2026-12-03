@@ -265,10 +265,18 @@ dl.work-tags dd { margin: 0; }
 .work-notes { margin-bottom: 2rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
 .work-notes h3 { font-size: 1rem; color: var(--muted); margin-bottom: 0.25rem; }
 
-.chapter-list { margin: 1rem 0; font-family: system-ui, sans-serif; }
+.chapter-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1.5rem;
+  margin: 1rem 0;
+  font-family: system-ui, sans-serif;
+}
+.chapter-nav a[rel="next"] { margin-left: auto; }
 .chapter-list summary { cursor: pointer; color: var(--muted); }
 .chapter-list ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
-.back-to-top { margin-top: 2rem; text-align: center; font-family: system-ui, sans-serif; font-size: 0.9rem; }
+.chapter-list [aria-current] { font-weight: 600; }
 
 /* ---- Manage ---- */
 

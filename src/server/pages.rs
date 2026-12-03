@@ -268,8 +268,15 @@ pub fn tag_works(
     )
 }
 
-/// The reader. `content` is the work's own HTML, put in as it is.
-pub fn work(work: &Work, tags: &[TagRef], content: &str) -> Markup {
+/// The reader: chapter `position` (counted from 1) of the work. `titles` has every
+/// chapter's title. The notes and the chapter's `html` are put in as they are.
+pub fn work(
+    work: &Work,
+    tags: &[TagRef],
+    titles: &[String],
+    position: usize,
+    html: &str,
+) -> Markup {
     let authors: Vec<&TagRef> = tags
         .iter()
         .filter(|tag| tag.kind == TagKind::Author.as_str())
@@ -331,10 +338,70 @@ pub fn work(work: &Work, tags: &[TagRef], content: &str) -> Markup {
                         a href=(work.source_url) { "On AO3" }
                     }
                 }
-                div class="reader-content" { (PreEscaped(content)) }
+                (chapter_nav(work.id, titles, position, true))
+                div class="reader-content" {
+                    @if position == 1 {
+                        @if let Some(notes) = &work.author_notes {
+                            (notes_section("Notes", notes))
+                        }
+                    }
+                    @if titles.len() > 1 {
+                        h2 class="heading" { (chapter_title(titles, position)) }
+                    }
+                    (PreEscaped(html))
+                    @if position == titles.len() {
+                        @if let Some(notes) = &work.end_notes {
+                            (notes_section("End Notes", notes))
+                        }
+                    }
+                }
+                (chapter_nav(work.id, titles, position, false))
             }
         },
     )
+}
+
+fn notes_section(label: &str, html: &str) -> Markup {
+    html! {
+        div class="work-notes" { h3 { (label) } (PreEscaped(html)) }
+    }
+}
+
+/// A chapter without a title is shown by its number.
+fn chapter_title(titles: &[String], position: usize) -> String {
+    match &titles[position - 1] {
+        title if title.is_empty() => format!("Chapter {position}"),
+        title => title.clone(),
+    }
+}
+
+/// Previous, Next, and (when `with_list`) the list of chapters. Nothing for a one-chapter work.
+fn chapter_nav(work_id: i64, titles: &[String], position: usize, with_list: bool) -> Markup {
+    let link = |n: usize| format!("/works/{work_id}/{n}");
+    html! {
+        @if titles.len() > 1 {
+            nav class="chapter-nav" {
+                @if position > 1 {
+                    a rel="prev" href=(link(position - 1)) { "← Previous" }
+                }
+                @if with_list {
+                    details class="chapter-list" {
+                        summary { "Chapters (" (titles.len()) ")" }
+                        ol {
+                            @for n in 1..=titles.len() {
+                                li aria-current=[(n == position).then_some("page")] {
+                                    a href=(link(n)) { (chapter_title(titles, n)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                @if position < titles.len() {
+                    a rel="next" href=(link(position + 1)) { "Next →" }
+                }
+            }
+        }
+    }
 }
 
 fn work_list(works: &[WorkItem]) -> Markup {

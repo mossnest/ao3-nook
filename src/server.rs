@@ -23,7 +23,6 @@ use tracing::{debug, error, info};
 use crate::config::{self, Config};
 use crate::database::{self, Dir, Filter, RatingFilter, TagSort, WorkSort};
 use crate::parser::TagKind;
-use crate::reader;
 
 struct AppState {
     conn: Mutex<Connection>,
@@ -227,7 +226,11 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
     let mut router = Router::new()
         .route("/", get(home))
         .route("/random", get(random))
-        .route("/works/{id}", get(work))
+        .route("/works/{id}", get(|state, Path(id)| work(state, id, 1)))
+        .route(
+            "/works/{id}/{position}",
+            get(|state, Path((id, position))| work(state, id, position)),
+        )
         .route("/raw/{id}", get(raw))
         .route(
             "/static/style.css",
@@ -600,23 +603,18 @@ async fn tag_works(
     Ok(pages::tag_works(section, &tag, &works, total, &query, PAGE_SIZE).into_response())
 }
 
-/// The reader.
-async fn work(State(state): State<Shared>, Path(id): Path<i64>) -> Result<Response, AppError> {
-    let found = {
-        let conn = db(&state);
-        match database::get_work(&conn, id)? {
-            Some(work) => Some((work, database::work_tags(&conn, id)?)),
-            None => None,
-        }
-    };
-    let Some((work, tags)) = found else {
+/// The reader: one chapter of a work, from the database. The original file is not opened.
+async fn work(State(state): State<Shared>, id: i64, position: usize) -> Result<Response, AppError> {
+    let conn = db(&state);
+    let Some(work) = database::get_work(&conn, id)? else {
         return Ok(not_found());
     };
-    let Some(bytes) = read_file(&work.path).await? else {
+    let Some(html) = database::chapter_html(&conn, id, position)? else {
         return Ok(not_found());
     };
-    let content = reader::extract(&String::from_utf8_lossy(&bytes));
-    Ok(pages::work(&work, &tags, &content).into_response())
+    let titles = database::chapter_titles(&conn, id)?;
+    let tags = database::work_tags(&conn, id)?;
+    Ok(pages::work(&work, &tags, &titles, position, &html).into_response())
 }
 
 /// The original file, in a sandbox so it cannot run scripts.
@@ -748,7 +746,10 @@ mod tests {
         // Default is Updated descending (anonymous Apr > WIP Mar > basic Jan).
         assert_eq!(ids_at(&shelf.app, "/").await, [1, 3, 2]);
         let (_, _, body) = get(&shelf.app, "/").await;
-        assert!(body.contains(r#"<option value="updated" selected>"#), "{body}");
+        assert!(
+            body.contains(r#"<option value="updated" selected>"#),
+            "{body}"
+        );
         assert!(body.contains(r#"<option value="desc" selected>"#), "{body}");
 
         let (_, _, body) = get(&shelf.app, "/?sort=title&dir=asc").await;
@@ -900,18 +901,80 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unknown_works_and_deleted_files_are_404() {
+    async fn the_reader_shows_one_chapter_per_page() {
         let shelf = shelf();
-        for uri in ["/works/999", "/raw/999", "/nothing-here"] {
-            let (status, _, _) = get(&shelf.app, uri).await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
-        }
+        // Work 3 has three chapters, and notes that are only at the end.
+        let (status, _, first) = get(&shelf.app, "/works/3").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(first.contains("The first placeholder chapter."), "{first}");
+        assert!(
+            !first.contains("The second placeholder chapter."),
+            "{first}"
+        );
+        assert!(first.contains("Chapter 1: Example Beginning"), "{first}");
+        assert!(first.contains("Chapters (3)"), "{first}");
+        assert!(first.contains(r#"rel="next" href="/works/3/2""#), "{first}");
+        assert!(!first.contains(r#"rel="prev""#), "{first}");
+        assert!(!first.contains("Placeholder end notes."), "{first}");
 
-        fs::remove_file(shelf.dir.path().join("library").join("basic.html")).unwrap();
-        for uri in ["/works/2", "/raw/2"] {
+        let (_, _, second) = get(&shelf.app, "/works/3/2").await;
+        assert!(
+            second.contains("The second placeholder chapter."),
+            "{second}"
+        );
+        assert!(second.contains("Placeholder chapter notes."), "{second}");
+        assert!(
+            second.contains(r#"rel="prev" href="/works/3/1""#),
+            "{second}"
+        );
+        assert!(
+            second.contains(r#"rel="next" href="/works/3/3""#),
+            "{second}"
+        );
+
+        let (_, _, last) = get(&shelf.app, "/works/3/3").await;
+        assert!(last.contains("The third placeholder chapter."), "{last}");
+        assert!(last.contains("Placeholder end notes."), "{last}");
+        assert!(!last.contains(r#"rel="next""#), "{last}");
+    }
+
+    #[tokio::test]
+    async fn a_one_chapter_work_has_no_chapter_links() {
+        let shelf = shelf();
+        let (_, _, body) = get(&shelf.app, "/works/2").await;
+        assert!(!body.contains("chapter-nav"), "{body}");
+        assert!(!body.contains("Chapters ("), "{body}");
+        let (status, _, _) = get(&shelf.app, "/works/2/1").await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn unknown_works_and_chapters_are_404() {
+        let shelf = shelf();
+        for uri in [
+            "/works/999",
+            "/works/999/1",
+            "/works/3/0",
+            "/works/3/4",
+            "/works/2/2",
+            "/raw/999",
+            "/nothing-here",
+        ] {
             let (status, _, _) = get(&shelf.app, uri).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_deleted_file_is_still_read_until_the_next_index_but_has_no_raw_page() {
+        let shelf = shelf();
+        fs::remove_file(shelf.dir.path().join("library").join("basic.html")).unwrap();
+
+        let (status, _, body) = get(&shelf.app, "/works/2").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Character A made tea"), "{body}");
+        let (status, _, _) = get(&shelf.app, "/raw/2").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
