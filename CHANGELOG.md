@@ -12,7 +12,9 @@
 - The text of each work is stored in the database, one row per chapter, so the reader no longer opens the original file. A work whose file was deleted can be read until the next `index`.
 - `index` compares each file's modification time and size, and skips unchanged files without reading them. A new parser version makes `index` read the files again.
 - Notes and End Notes are stored as HTML. The chapter list no longer needs a script, and the "Back to top" link is gone.
-- The Width steps are now 52, 65, and 81 rem (they were 42, 60, and 76), and the default is 65 rem, about 110 characters per line.
+- The Width steps are now 48, 60, and 75 rem (they were 42, 60, and 76). The default is still 60 rem.
+- Each work in a list shows its fandoms, relationships, summary, rating, words, chapters, and last update, to help you remember it. The title and author are larger, and the authors, fandoms, and relationships are links. The shelf and tag pages show 30 works per page, not 60.
+- The search box is no longer focused when the shelf opens, because ← and → did not turn pages while it was. Press `/` to search.
 - The database now holds the text of your library, so it is about as large as the library's text.
 - The database schema changed. Run `ao3-nook reset`, then `ao3-nook index`.
 

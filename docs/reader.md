@@ -31,7 +31,7 @@ A panel in the header, opened with `Aa`. The choices are saved in the browser (`
 | --- | --- |
 | Theme | Paper (default), White, Sepia, AO3, Night |
 | Text size | three steps |
-| Width | 52, 65 (default), and 81 rem: about 88, 109, and 136 characters per line at the default text size |
+| Width | 48, 60 (default), and 75 rem: about 80, 100, and 126 characters per line at the default text size |
 | Spacing | three steps |
 
 ## Other keys

@@ -40,7 +40,7 @@ const STYLE_CSS: &str = include_str!("../static/style.css");
 const SETTINGS_JS: &str = include_str!("../static/settings.js");
 
 /// Works per shelf page.
-const PAGE_SIZE: i64 = 60;
+const PAGE_SIZE: i64 = 30;
 /// Authors, fandoms, and other tag names per list page.
 const LIST_PAGE_SIZE: i64 = 100;
 /// The largest page number taken from a link. Past the last page is empty anyway,
@@ -725,6 +725,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_shelf_shows_what_helps_to_recognize_a_work() {
+        let shelf = shelf();
+        let (_, _, body) = get(&shelf.app, "/?q=Example+WIP").await;
+        // The names are links.
+        for name in [
+            "ExampleAuthorTwo",
+            "Example Fandom A",
+            "Example Fandom B",
+            "Character A &amp; Character B",
+            "Character A/Character C",
+        ] {
+            assert!(body.contains(&format!(">{name}</a>")), "{name}: {body}");
+        }
+        assert!(
+            body.contains("Placeholder WIP summary with plural tag labels."),
+            "{body}"
+        );
+        let facts = r#"<div class="facts">Teen · 2,660 words · Chapters 3/?</div>"#;
+        assert!(body.contains(facts), "{body}");
+        let date = r#"<span class="date" title="Last updated">2026-03-15</span>"#;
+        assert!(body.contains(date), "{body}");
+        // The shelf does not take the keyboard, so ← and → can turn the pages.
+        assert!(!body.contains("autofocus"), "{body}");
+    }
+
+    #[tokio::test]
     async fn every_response_has_the_security_header_except_raw_which_has_its_own() {
         let shelf = shelf();
         for uri in ["/", "/works/2", "/nothing-here", "/static/style.css"] {
@@ -765,7 +791,7 @@ mod tests {
 
     /// The work links on a page, such as `[3, 1, 2]`.
     fn work_ids(body: &str) -> Vec<u32> {
-        body.split(r#"<a href="/works/"#)
+        body.split(r#"href="/works/"#)
             .skip(1)
             .map(|rest| rest.split('"').next().unwrap().parse().unwrap())
             .collect()

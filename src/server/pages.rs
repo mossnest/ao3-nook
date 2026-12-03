@@ -417,14 +417,55 @@ fn work_list(works: &[WorkItem]) -> Markup {
     html! {
         ul class="works" {
             @for work in works {
+                @let facts = [
+                    work.rating.map(|rating| rating.label().to_string()),
+                    work.words.map(|words| plural(words, "word")),
+                    work.chapters.as_ref().map(|chapters| format!("Chapters {chapters}")),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
                 li {
-                    a href={ "/works/" (work.id) } { (work.title) }
-                    @if !work.author.is_empty() {
-                        span class="by" { "by " (work.author) }
+                    div class="top" {
+                        div class="heading" {
+                            a href={ "/works/" (work.id) } { (work.title) }
+                            @if !work.authors.is_empty() {
+                                " " span class="by" {
+                                    "by " (comma_list(work.authors.iter().map(tag_link)))
+                                }
+                            } @else if !work.author.is_empty() {
+                                " " span class="by" { "by " (work.author) }
+                            }
+                        }
+                        @if let Some(date) = &work.updated {
+                            span class="date" title="Last updated" { (date) }
+                        }
+                    }
+                    @if !work.fandoms.is_empty() || !work.relationships.is_empty() {
+                        div class="about" {
+                            (few(&work.fandoms))
+                            @if !work.fandoms.is_empty() && !work.relationships.is_empty() { " · " }
+                            (few(&work.relationships))
+                        }
+                    }
+                    @if !work.summary.is_empty() {
+                        p class="summary" { (work.summary) }
+                    }
+                    @if !facts.is_empty() {
+                        div class="facts" { (facts) }
                     }
                 }
             }
         }
+    }
+}
+
+/// The first two tags as links, and how many more there are.
+fn few(tags: &[TagRef]) -> Markup {
+    html! {
+        (comma_list(tags.iter().take(2).map(tag_link)))
+        @if tags.len() > 2 { " +" (tags.len() - 2) }
     }
 }
 
@@ -436,7 +477,7 @@ fn work_filters(path: &str, query: &WorkListQuery, search: bool) -> Markup {
         form class="filters" method="get" action=(path) {
             @if search {
                 input type="search" name="q" value=(text)
-                    placeholder="Search title, author, summary, or tags" autofocus;
+                    placeholder="Search title, author, summary, or tags";
             } @else if !text.is_empty() {
                 input type="hidden" name="q" value=(text);
             }

@@ -58,13 +58,13 @@
 
 :root {
   --size: 1.1875rem;
-  --width: 65rem;
+  --width: 60rem;
   --spacing: 1.75;
 }
 :root[data-size="0"] { --size: 1.0625rem; }
 :root[data-size="2"] { --size: 1.375rem; }
-:root[data-width="0"] { --width: 52rem; }
-:root[data-width="2"] { --width: 81rem; }
+:root[data-width="0"] { --width: 48rem; }
+:root[data-width="2"] { --width: 75rem; }
 :root[data-spacing="0"] { --spacing: 1.5; }
 :root[data-spacing="2"] { --spacing: 2; }
 
@@ -209,15 +209,32 @@ button:disabled { opacity: 0.6; cursor: default; }
 
 ul.works, ul.tag-list { list-style: none; margin: 0; padding: 0; }
 ul.works li, ul.tag-list li {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 0.1rem 0.75rem;
   padding: 0.55rem 0;
   border-bottom: 1px solid var(--border);
 }
-ul.works .by { color: var(--muted); font-size: 0.9rem; }
-ul.tag-list li { justify-content: space-between; }
+ul.works li { padding: 0.8rem 0; }
+ul.works .top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.1rem 1rem;
+}
+ul.works .heading { font-size: 1.15rem; }
+ul.works .date, ul.works .about, ul.works .facts { color: var(--muted); font-size: 0.9rem; }
+ul.works .date { white-space: nowrap; }
+ul.works .about a { color: inherit; }
+ul.works .facts { text-align: right; }
+ul.works .summary {
+  margin: 0.2rem 0;
+  font-size: 0.95rem;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+ul.tag-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
 ul.tag-list .count { margin: 0; font-size: 0.9rem; }
 
 /* ---- Reader ---- */

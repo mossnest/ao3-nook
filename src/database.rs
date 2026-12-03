@@ -356,6 +356,13 @@ impl RatingFilter {
         }
     }
 
+    /// The rating for a `works.rating` value. `None` for a rating AO3 does not have.
+    fn from_stored(stored: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|rating| rating.stored() == Some(stored))
+    }
+
     /// The rating as AO3 writes it, which is what `works.rating` holds.
     fn stored(self) -> Option<&'static str> {
         match self {
@@ -409,12 +416,22 @@ impl Dir {
     }
 }
 
-/// A work in a list.
+/// A work in a list: enough to remember what it is.
 #[derive(Debug, PartialEq)]
 pub struct WorkItem {
     pub id: i64,
     pub title: String,
     pub author: String,
+    pub summary: String,
+    pub rating: Option<RatingFilter>,
+    pub words: Option<i64>,
+    pub chapters: Option<String>,
+    /// The last update, or the publish date if the work was never updated.
+    pub updated: Option<String>,
+    /// The author, fandom, and relationship tags. An anonymous work has no authors.
+    pub authors: Vec<TagRef>,
+    pub fandoms: Vec<TagRef>,
+    pub relationships: Vec<TagRef>,
 }
 
 /// A work on its own page.
@@ -462,12 +479,60 @@ fn query_vec<T>(
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
-fn work_item(row: &Row) -> rusqlite::Result<WorkItem> {
-    Ok(WorkItem {
-        id: row.get(0)?,
-        title: row.get(1)?,
-        author: row.get(2)?,
-    })
+/// The columns `work_item` reads.
+const WORK_ITEM_COLUMNS: &str =
+    "id, title, author, summary, rating, words, chapters, COALESCE(updated, published)";
+
+/// Runs a query that selects `WORK_ITEM_COLUMNS`, then adds each work's authors, fandoms,
+/// and relationships.
+fn work_items(
+    conn: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Vec<WorkItem>> {
+    let mut works = query_vec(conn, sql, params, |row| {
+        Ok(WorkItem {
+            id: row.get(0)?,
+            title: row.get(1)?,
+            author: row.get(2)?,
+            summary: row.get(3)?,
+            rating: row
+                .get::<_, Option<String>>(4)?
+                .and_then(|rating| RatingFilter::from_stored(&rating)),
+            words: row.get(5)?,
+            chapters: row.get(6)?,
+            updated: row.get(7)?,
+            authors: Vec::new(),
+            fandoms: Vec::new(),
+            relationships: Vec::new(),
+        })
+    })?;
+    let mut tags = conn.prepare_cached(
+        "SELECT t.id, t.type, t.name
+         FROM tags t JOIN work_tags wt ON wt.tag_id = t.id
+         WHERE wt.work_id = ?1 AND t.type IN (?2, ?3, ?4)
+         ORDER BY t.name COLLATE NOCASE",
+    )?;
+    let author = TagKind::Author.as_str();
+    let fandom = TagKind::Fandom.as_str();
+    let relationship = TagKind::Relationship.as_str();
+    for work in &mut works {
+        let found = tags
+            .query_map(
+                rusqlite::params![work.id, author, fandom, relationship],
+                tag_ref,
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for tag in found {
+            let list = match tag.kind.as_str() {
+                kind if kind == author => &mut work.authors,
+                kind if kind == fandom => &mut work.fandoms,
+                _ => &mut work.relationships,
+            };
+            list.push(tag);
+        }
+    }
+    Ok(works)
 }
 
 /// Only fixed words go into the SQL, never user input.
@@ -510,15 +575,14 @@ pub fn list_works(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<WorkItem>> {
-    query_vec(
+    work_items(
         conn,
         &format!(
-            "SELECT id, title, author FROM works WHERE {} ORDER BY {} LIMIT ?1 OFFSET ?2",
+            "SELECT {WORK_ITEM_COLUMNS} FROM works WHERE {} ORDER BY {} LIMIT ?1 OFFSET ?2",
             filter_sql(filter),
             work_order(sort, dir)
         ),
         [limit, offset],
-        work_item,
     )
 }
 
@@ -569,10 +633,10 @@ pub fn search_works(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<WorkItem>> {
-    query_vec(
+    work_items(
         conn,
         &format!(
-            "SELECT id, title, author FROM works
+            "SELECT {WORK_ITEM_COLUMNS} FROM works
              WHERE {}
              ORDER BY {}
              LIMIT ?2 OFFSET ?3",
@@ -580,7 +644,6 @@ pub fn search_works(
             work_order(sort, dir)
         ),
         rusqlite::params![like_pattern(query), limit, offset],
-        work_item,
     )
 }
 
@@ -606,10 +669,10 @@ pub fn works_for_tag(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<WorkItem>> {
-    query_vec(
+    work_items(
         conn,
         &format!(
-            "SELECT id, title, author FROM works
+            "SELECT {WORK_ITEM_COLUMNS} FROM works
              WHERE id IN (SELECT work_id FROM work_tags WHERE tag_id = ?1)
                AND {}
              ORDER BY {}
@@ -618,7 +681,6 @@ pub fn works_for_tag(
             work_order(sort, dir)
         ),
         rusqlite::params![tag_id, limit, offset],
-        work_item,
     )
 }
 
@@ -994,6 +1056,46 @@ mod tests {
             (id, rating, chapters, words, published, updated),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_listed_work_has_what_helps_to_recognize_it() {
+        let (_tmp, conn) = open_temp();
+        let id = add_work(
+            &conn,
+            1,
+            "One",
+            "A summary.",
+            &[
+                ("author", "Someone"),
+                ("fandom", "Beta"),
+                ("fandom", "Alpha"),
+                ("relationship", "A & B"),
+                ("character", "A"),
+            ],
+        );
+        describe(
+            &conn,
+            id,
+            "Teen And Up Audiences",
+            "3/?",
+            900,
+            "2026-01-01",
+            None,
+        );
+
+        let work = &all_works(&conn, Filter::default(), WorkSort::Title, Dir::Asc)[0];
+        assert_eq!(work.summary, "A summary.");
+        assert_eq!(work.rating, Some(RatingFilter::Teen));
+        assert_eq!(work.words, Some(900));
+        assert_eq!(work.chapters.as_deref(), Some("3/?"));
+        // Never updated: the publish date.
+        assert_eq!(work.updated.as_deref(), Some("2026-01-01"));
+        let names = |tags: &[TagRef]| tags.iter().map(|tag| tag.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&work.authors), ["Someone"]);
+        assert_eq!(names(&work.fandoms), ["Alpha", "Beta"]);
+        assert_eq!(names(&work.relationships), ["A & B"]);
+        assert_eq!(work.fandoms[0].kind, "fandom");
     }
 
     #[test]
