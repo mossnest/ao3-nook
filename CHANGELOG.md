@@ -12,7 +12,9 @@
 - The text of each work is stored in the database, one row per chapter, so the reader no longer opens the original file. A work whose file was deleted can be read until the next `index`.
 - `index` compares each file's modification time and size, and skips unchanged files without reading them. A new parser version makes `index` read the files again.
 - Notes and End Notes are stored as HTML. The chapter list no longer needs a script, and the "Back to top" link is gone.
-- The Width steps are now 48, 60, and 75 rem (they were 42, 60, and 76). The default is still 60 rem.
+- The Aa settings now apply to every page. The Text size setting is gone: text is 1rem (it was 1.1875rem in the reader), and the zoom of the browser changes it. Spacing sets the line height of the whole site: 1.25, 1.5 (default), and 2. The Width steps are 42, 52.5 (default), and 65.625 rem (they were 42, 60, and 76).
+- The work's Summary is shown on the first chapter only, above the Notes. The Summary, Notes, and End Notes are a little narrower than the text, and centered.
+- The shelf's search box and filters, and the links in the top bar, use a smaller font, so the filters fit on one line at the narrow width.
 - Each work in a list shows its fandoms, relationships, summary, rating, words, chapters, and last update, to help you remember it. The title and author are larger, and the authors, fandoms, and relationships are links. The shelf and tag pages show 30 works per page, not 60.
 - The search box is no longer focused when the shelf opens, because ← and → did not turn pages while it was. Press `/` to search.
 - The database now holds the text of your library, so it is about as large as the library's text.

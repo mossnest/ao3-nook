@@ -8,13 +8,14 @@ The reader is server-rendered and works without JavaScript. `settings.js` adds t
 
 Top to bottom:
 
-1. Title, author, and short facts: Published, Updated, words, chapters, and language, joined by " · ".
-2. The work's summary and tags. Authors, fandoms, relationships, and characters link to their pages. Links to the original file and to AO3 follow.
+1. Title and author.
+2. Short facts (Published, Updated, words, chapters, and language, joined by " · "), the tags, and links to the original file and to AO3. Authors, fandoms, relationships, and characters link to their pages. Every chapter shows them.
 3. For a work with two or more chapters: the list of chapters (see below).
-4. The work's Notes, on the first chapter only.
+4. On the first chapter only: the work's Summary, then its Notes. They, and the End Notes, are a little narrower than the text, and centered.
 5. The chapter: its title (only when the work has two or more chapters), then its text, unchanged.
 6. The work's End Notes, on the last chapter only.
 7. For a work with two or more chapters: Previous and Next.
+
 Reading is one chapter per page, as on AO3. An "Entire work" option is planned and is not part of this version.
 
 ### Chapter links
@@ -25,14 +26,13 @@ A chapter with no title is called "Chapter N", in the list and above its text.
 
 ## Appearance
 
-A panel in the header, opened with `Aa`. The choices are saved in the browser (`localStorage`) and set as `data-*` attributes on `<html>`. `settings.js` applies the saved ones in `<head>`, before the page is drawn, so the theme does not flash. `style.css` does the rest. One setting covers the whole site. An unknown saved value is the default.
+A panel in the header, opened with `Aa`. The choices are saved in the browser (`localStorage`) and set as `data-*` attributes on `<html>`. `settings.js` applies the saved ones in `<head>`, before the page is drawn, so the theme does not flash. `style.css` does the rest. Every setting covers the whole site, as if every page were the reader. An unknown saved value or setting is ignored. There is no text size: text is 1rem, and the zoom of the browser changes it for the whole page.
 
 | Setting | Choices |
 | --- | --- |
 | Theme | Paper (default), White, Sepia, AO3, Night |
-| Text size | three steps |
-| Width | 48, 60 (default), and 75 rem: about 80, 100, and 126 characters per line at the default text size |
-| Spacing | three steps |
+| Width | 42, 52.5 (default), and 65.625 rem: about 84, 105, and 131 characters per line |
+| Spacing | line height 1.25, 1.5 (default, as on AO3), and 2. Buttons and inputs keep their own line height. |
 
 ## Other keys
 
@@ -44,7 +44,7 @@ A panel in the header, opened with `Aa`. The choices are saved in the browser (`
 
 `cargo test` does not run the script. Before a release, open a work with several chapters and the shelf with more than one page.
 
-1. Each theme and each size, width, and spacing step changes the page. Reload keeps them. Reset returns the defaults. The theme does not flash on load.
+1. Each theme and each width and spacing step changes the page, including the shelf. Reload keeps them. Reset returns the defaults. The theme does not flash on load.
 2. `/` focuses Search on the shelf. It does nothing while a field has the focus.
 3. ← and → turn the pager on the shelf, and the chapters on a work.
 4. The chapter list opens and closes with the script off, and each link goes to its chapter.

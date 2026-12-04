@@ -70,7 +70,6 @@ fn appearance() -> Markup {
                     }
                 }
                 div class="reading-controls" {
-                    (slider("Text size", "size"))
                     (slider("Width", "width"))
                     (slider("Spacing", "spacing"))
                 }
@@ -315,11 +314,6 @@ pub fn work(
                     @if !facts.is_empty() {
                         p class="facts" { (facts) }
                     }
-                    @if !work.summary.is_empty() {
-                        blockquote class="summary" {
-                            @for line in work.summary.lines() { p { (line) } }
-                        }
-                    }
                     dl class="work-tags" {
                         @for (label, kind) in WORK_TAG_GROUPS {
                             @let group = tags
@@ -341,6 +335,12 @@ pub fn work(
                 (chapter_list(work.id, titles, position))
                 div class="reader-content" {
                     @if position == 1 {
+                        @if !work.summary.is_empty() {
+                            div class="work-notes" {
+                                h3 { "Summary" }
+                                @for line in work.summary.lines() { p { (line) } }
+                            }
+                        }
                         @if let Some(notes) = &work.author_notes {
                             (notes_section("Notes", notes))
                         }

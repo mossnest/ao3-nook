@@ -971,6 +971,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_summary_is_on_the_first_chapter_only_and_the_details_on_every_chapter() {
+        let shelf = shelf();
+        let summary = "Placeholder WIP summary with plural tag labels.";
+
+        let (_, _, first) = get(&shelf.app, "/works/3").await;
+        assert!(first.contains("<h3>Summary</h3>"), "{first}");
+        let at = |needle: &str| first.find(needle).expect(needle);
+        assert!(at("Chapters (3)") < at(summary));
+        assert!(at(summary) < at("The first placeholder chapter."));
+
+        for uri in ["/works/3", "/works/3/2", "/works/3/3"] {
+            let (_, _, body) = get(&shelf.app, uri).await;
+            for shown in [
+                "<h1>Example WIP</h1>",
+                "Chapters 3/?",
+                r#"class="work-tags""#,
+                "Example Fandom A",
+                "Original file",
+            ] {
+                assert!(body.contains(shown), "{uri}: {shown}: {body}");
+            }
+            assert_eq!(body.contains(summary), uri == "/works/3", "{uri}: {body}");
+        }
+
+        // A one-chapter work shows its summary.
+        let (_, _, one) = get(&shelf.app, "/works/2").await;
+        assert!(one.contains("A short placeholder summary"), "{one}");
+    }
+
+    #[tokio::test]
+    async fn the_appearance_panel_has_no_text_size() {
+        let shelf = shelf();
+        let (_, _, body) = get(&shelf.app, "/").await;
+        assert!(!body.contains("Text size"), "{body}");
+        assert!(body.contains(r#"data-setting="width""#), "{body}");
+        assert!(body.contains(r#"data-setting="spacing""#), "{body}");
+    }
+
+    #[tokio::test]
     async fn a_one_chapter_work_has_no_chapter_links() {
         let shelf = shelf();
         let (_, _, body) = get(&shelf.app, "/works/2").await;

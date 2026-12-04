@@ -1,13 +1,15 @@
-// Appearance settings: theme, text size, width, and line spacing.
+// Appearance settings: theme, width, and line spacing.
 // They are saved in this browser and apply to every page. The values are set as
 // data-* attributes on <html> and style.css does the rest.
 // It also focuses Search on `/`, and turns pages and chapters with the arrow keys.
 (() => {
   const KEY = "ao3-nook-appearance";
-  const defaults = { theme: "paper", size: "1", width: "1", spacing: "1" };
+  const defaults = { theme: "paper", width: "1", spacing: "1" };
   const root = document.documentElement;
 
-  let settings = { ...defaults, ...JSON.parse(localStorage.getItem(KEY)) };
+  // Only the settings that exist: a saved text size from an older version is dropped.
+  const saved = { ...defaults, ...JSON.parse(localStorage.getItem(KEY)) };
+  let settings = Object.fromEntries(Object.keys(defaults).map((name) => [name, saved[name]]));
 
   const apply = () => {
     for (const [name, value] of Object.entries(settings)) {

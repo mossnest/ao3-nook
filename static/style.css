@@ -54,18 +54,16 @@
 }
 
 /* ---- Reading settings ----
-   Three steps each, chosen with data-size / data-width / data-spacing. */
+   Three steps each, chosen with data-width / data-spacing. Both apply to every page.
+   There is no text size: use the zoom of the browser. */
 
 :root {
-  --size: 1.1875rem;
-  --width: 60rem;
-  --spacing: 1.75;
+  --width: 52.5rem;
+  --spacing: 1.5;
 }
-:root[data-size="0"] { --size: 1.0625rem; }
-:root[data-size="2"] { --size: 1.375rem; }
-:root[data-width="0"] { --width: 48rem; }
-:root[data-width="2"] { --width: 75rem; }
-:root[data-spacing="0"] { --spacing: 1.5; }
+:root[data-width="0"] { --width: 42rem; }
+:root[data-width="2"] { --width: 65.625rem; }
+:root[data-spacing="0"] { --spacing: 1.25; }
 :root[data-spacing="2"] { --spacing: 2; }
 
 /* ---- Page ---- */
@@ -76,7 +74,7 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 1rem/var(--spacing) system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 a { color: var(--accent); }
@@ -105,6 +103,7 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
+.brand, .site-header nav a { font-size: 0.9rem; }
 .brand { font-weight: 700; color: var(--text); text-decoration: none; }
 .site-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; flex: 1; }
 .site-header nav a { color: var(--muted); text-decoration: none; }
@@ -179,6 +178,7 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
 .jump input, .jump button,
 input[type="search"], input[type="text"], input[type="number"], select, button, .button {
   font: inherit;
+  line-height: 1.4; /* Not the Spacing setting, which would make the controls taller. */
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -190,7 +190,8 @@ button:hover, .button:hover { border-color: var(--accent); }
 button:disabled { opacity: 0.6; cursor: default; }
 
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
-.filters input[type="search"] { flex: 1 1 14rem; }
+.filters input, .filters select, .filters button { font-size: 0.9rem; }
+.filters input[type="search"] { flex: 1 1 12rem; }
 
 .pager {
   display: flex;
@@ -245,14 +246,6 @@ ul.tag-list .count { margin: 0; font-size: 0.9rem; }
 .work-header .facts { color: var(--muted); font-size: 0.95rem; }
 .work-header .links { font-family: system-ui, sans-serif; font-size: 0.85rem; color: var(--muted); text-align: center; }
 
-.work-header .summary {
-  margin: 1.25rem 0;
-  padding: 0.1rem 1rem;
-  border-left: 3px solid var(--border);
-  color: var(--muted);
-  font-size: 0.95em;
-}
-
 dl.work-tags {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -264,11 +257,7 @@ dl.work-tags {
 dl.work-tags dt { color: var(--muted); }
 dl.work-tags dd { margin: 0; }
 
-.reader-content {
-  font-size: var(--size);
-  line-height: var(--spacing);
-  overflow-wrap: anywhere;
-}
+.reader-content { overflow-wrap: anywhere; }
 .reader-content p { margin: 0 0 1em; }
 .reader-content h2, .reader-content h3 { line-height: 1.3; }
 .reader-content h2.heading { text-align: center; margin-top: 2.5rem; }
@@ -279,7 +268,12 @@ dl.work-tags dd { margin: 0; }
 .reader-content pre { white-space: pre-wrap; }
 .reader-content table { max-width: 100%; }
 
-.work-notes { margin-bottom: 2rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }
+/* Summary, Notes, and End Notes: a little narrower than the text, and centered. */
+.work-notes {
+  margin: 0 5% 2rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
 .work-notes h3 { font-size: 1rem; color: var(--muted); margin-bottom: 0.25rem; }
 
 .chapter-nav {
