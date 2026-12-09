@@ -119,5 +119,5 @@ Downloader, AO3 API, images as first-class objects, TXT input, OPDS and other se
 - **Entire work.** An option, like AO3's, to read every chapter on one page.
 - EPUB export.
 - Personal tags and notes. This data cannot be rebuilt from the files, so it needs its own file and a rule for keeping it when a file disappears.
-- A GitHub workflow that builds and tests on all three systems.
 - Static export of the index, workskin CSS, reader settings in the config, tag aliases.
+- CI that also runs the tests on Windows and macOS (release builds already do).

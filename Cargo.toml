@@ -2,6 +2,10 @@
 name = "ao3-nook"
 version = "0.5.0"
 edition = "2024"
+license = "MIT"
+description = "A tiny, personal nook for downloaded AO3 works"
+repository = "https://github.com/mossnest/ao3-nook"
+readme = "README.md"
 
 [dependencies]
 anyhow = "1.0.104"

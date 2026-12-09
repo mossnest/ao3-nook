@@ -59,7 +59,7 @@ An AO3 EPUB has typed tags in its preface file, the same as the HTML, and a flat
 
 ## Three systems, by `directories`
 
-Folders come from `directories`, so Linux, Windows, and macOS each use their own. Code that touches paths stays free of Linux assumptions. A workflow that builds and tests on all three is planned. Until then, only Linux is tested.
+Folders come from `directories`, so Linux, Windows, and macOS each use their own. Code that touches paths stays free of Linux assumptions. CI runs on Linux. A release tag builds binaries for Linux, Windows, and macOS (Apple Silicon). Running the tests on Windows and macOS is still later.
 
 ## No migrations
 

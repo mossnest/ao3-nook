@@ -48,3 +48,9 @@ ao3-nook is aimed at AO3 fanfiction. These tools may fit better for other needs 
 ## Design
 
 See [docs/design.md](docs/design.md).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+Not affiliated with the Organization for Transformative Works or Archive of Our Own.
