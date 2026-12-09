@@ -1,7 +1,17 @@
 //! Reads the details out of an AO3 download (the HTML file AO3 gives you).
 
+use std::sync::LazyLock;
+
 use anyhow::{Context, Result};
 use scraper::{ElementRef, Html, Selector};
+
+macro_rules! sel {
+    ($css:expr) => {{
+        static SEL: LazyLock<Selector> =
+            LazyLock::new(|| Selector::parse($css).expect("selectors in this file are valid"));
+        &*SEL
+    }};
+}
 
 /// Stored with each work. Bump it when a change to this file would give a different
 /// result for the same HTML, so that `index` reads those files again.
@@ -91,12 +101,12 @@ pub struct ParsedWork {
 pub fn parse(html: &str) -> Result<ParsedWork> {
     let doc = Html::parse_document(html);
     let document = doc.root_element();
-    let root = first(document, "#preface").unwrap_or(document);
-    let meta = first(root, ".meta")
-        .or_else(|| first(document, ".meta"))
+    let root = first(document, sel!("#preface")).unwrap_or(document);
+    let meta = first(root, sel!(".meta"))
+        .or_else(|| first(document, sel!(".meta")))
         .context("no .meta block")?;
 
-    let title = first(meta, "h1").map(text).unwrap_or_default();
+    let title = first(meta, sel!("h1")).map(text).unwrap_or_default();
     anyhow::ensure!(!title.is_empty(), "no title");
     let source_url = source_url(root).context("no link to an AO3 work page")?;
     let ao3_id = ao3_id(&source_url).context("no work id in the AO3 link")?;
@@ -106,7 +116,7 @@ pub fn parse(html: &str) -> Result<ParsedWork> {
     let mut stats = String::new();
     let mut series = Vec::new();
     let mut collections = Vec::new();
-    if let Some(dl) = first(meta, "dl.tags") {
+    if let Some(dl) = first(meta, sel!("dl.tags")) {
         for dt in dl.children().filter_map(ElementRef::wrap) {
             if dt.value().name() != "dt" {
                 continue;
@@ -141,7 +151,8 @@ pub fn parse(html: &str) -> Result<ParsedWork> {
         authors: authors(meta),
         summary: labeled_blockquote(meta, "Summary").unwrap_or_default(),
         author_notes: labeled_html(meta, "Notes"),
-        end_notes: first(document, "#endnotes").and_then(|end| labeled_html(end, "End Notes")),
+        end_notes: first(document, sel!("#endnotes"))
+            .and_then(|end| labeled_html(end, "End Notes")),
         chapter_list: chapters(document),
         tags,
         rating,
@@ -158,12 +169,8 @@ pub fn parse(html: &str) -> Result<ParsedWork> {
     })
 }
 
-fn selector(css: &str) -> Selector {
-    Selector::parse(css).expect("selectors in this file are valid")
-}
-
-fn first<'a>(element: ElementRef<'a>, css: &str) -> Option<ElementRef<'a>> {
-    element.select(&selector(css)).next()
+fn first<'a>(element: ElementRef<'a>, selector: &Selector) -> Option<ElementRef<'a>> {
+    element.select(selector).next()
 }
 
 /// The next sibling that is an element with this tag name.
@@ -186,7 +193,7 @@ fn text(element: ElementRef) -> String {
 /// The links in a `dd`, or its plain text if it has no links.
 fn dd_values(dd: ElementRef) -> Vec<String> {
     let links: Vec<String> = dd
-        .select(&selector("a"))
+        .select(sel!("a"))
         .map(text)
         .filter(|name| !name.is_empty())
         .collect();
@@ -201,11 +208,11 @@ fn dd_values(dd: ElementRef) -> Vec<String> {
 
 /// Author links when there are any; otherwise the plain "by ..." text (Anonymous).
 fn authors(meta: ElementRef) -> Vec<String> {
-    let Some(byline) = first(meta, ".byline") else {
+    let Some(byline) = first(meta, sel!(".byline")) else {
         return Vec::new();
     };
     let linked: Vec<String> = byline
-        .select(&selector("a[rel~=author]"))
+        .select(sel!("a[rel~=author]"))
         .map(text)
         .filter(|name| !name.is_empty())
         .collect();
@@ -226,7 +233,7 @@ fn authors(meta: ElementRef) -> Vec<String> {
 
 /// The first link to an AO3 work page (not its comments), without the query string.
 fn source_url(root: ElementRef) -> Option<String> {
-    root.select(&selector("a[href]"))
+    root.select(sel!("a[href]"))
         .filter_map(|a| a.value().attr("href"))
         .find(|href| {
             href.contains("archiveofourown.org")
@@ -248,7 +255,7 @@ fn ao3_id(source_url: &str) -> Option<i64> {
 
 /// The blockquote after a `<p>` that says `label` (`Summary`, `Notes`, `End Notes`).
 fn labeled_block<'a>(scope: ElementRef<'a>, label: &str) -> Option<ElementRef<'a>> {
-    let heading = scope.select(&selector("p")).find(|p| text(*p) == label)?;
+    let heading = scope.select(sel!("p")).find(|p| text(*p) == label)?;
     next_sibling(heading, "blockquote")
 }
 
@@ -276,8 +283,8 @@ fn labeled_html(scope: ElementRef, label: &str) -> Option<String> {
 /// one chapter has no such group: the `h2.toc-heading` there repeats the work's title and
 /// is left out too. Without `#chapters`, the whole body is one chapter.
 fn chapters(document: ElementRef) -> Vec<Chapter> {
-    let Some(container) = first(document, "#chapters") else {
-        let html = first(document, "body").map(|body| body.inner_html().trim().to_string());
+    let Some(container) = first(document, sel!("#chapters")) else {
+        let html = first(document, sel!("body")).map(|body| body.inner_html().trim().to_string());
         return vec![Chapter {
             title: String::new(),
             html: html.unwrap_or_default(),
@@ -287,7 +294,7 @@ fn chapters(document: ElementRef) -> Vec<Chapter> {
     let mut chapters: Vec<Chapter> = Vec::new();
     for child in container.children().filter_map(ElementRef::wrap) {
         if has_classes(child, &["meta", "group"]) {
-            let heading = first(child, "h2");
+            let heading = first(child, sel!("h2"));
             let mut html = child.inner_html();
             if let Some(heading) = heading {
                 html = html.replacen(&heading.html(), "", 1);

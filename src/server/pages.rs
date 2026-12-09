@@ -25,7 +25,7 @@ const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
     ("Additional Tags", TagKind::Additional),
 ];
 
-fn layout(title: &str, body_class: &str, content: Markup) -> Markup {
+fn layout(title: &str, content: Markup) -> Markup {
     html! {
         (DOCTYPE)
         html lang="en" {
@@ -37,7 +37,7 @@ fn layout(title: &str, body_class: &str, content: Markup) -> Markup {
                 // Loaded before the page is drawn so the saved theme does not flash.
                 script src="/static/settings.js" {}
             }
-            body class=(body_class) {
+            body {
                 header class="site-header" {
                     a class="brand" href="/" { "AO3-Nook" }
                     nav {
@@ -89,13 +89,12 @@ fn slider(label: &str, setting: &str) -> Markup {
 }
 
 pub fn message(text: &str) -> Markup {
-    layout("Message", "", html! { p class="empty" { (text) } })
+    layout("Message", html! { p class="empty" { (text) } })
 }
 
 pub fn no_works() -> Markup {
     layout(
         "Message",
-        "",
         html! {
             p class="empty" {
                 "No works yet. Add folders from "
@@ -120,7 +119,6 @@ pub fn manage(
 ) -> Markup {
     layout(
         "Manage",
-        "",
         html! {
             div class="manage" {
                 h1 { "Manage" }
@@ -184,9 +182,8 @@ pub fn home(works: &[WorkItem], total: i64, query: &WorkListQuery, page_size: i6
     let text = query.q.trim();
     layout(
         "Home",
-        "",
         html! {
-            (work_filters("/", query, true))
+            (work_filters("/", query))
             p class="count" { (plural(total, "work")) }
             @if works.is_empty() {
                 p class="empty" {
@@ -214,17 +211,21 @@ pub fn tag_index(
     page_size: i64,
 ) -> Markup {
     let path = format!("/{}", section.plural);
+    let text = query.q.trim();
     layout(
         section.title,
-        "",
         html! {
             h1 { (section.title) }
             form class="filters" method="get" action=(path) {
+                input type="search" name="q" value=(text)
+                    placeholder=(format!("Filter {}", section.plural));
                 (sort_controls(&[("name", "Name"), ("count", "Works")], query.sort.as_str(), query.dir))
             }
             p class="count" { (total) " in total" }
             @if tags.is_empty() {
-                p class="empty" { "Nothing here yet." }
+                p class="empty" {
+                    @if text.is_empty() { "Nothing here yet." } @else { "Nothing here." }
+                }
             } @else {
                 ul class="tag-list" {
                     @for tag in tags {
@@ -251,11 +252,10 @@ pub fn tag_works(
     let path = format!("/{}/{}", section.singular, tag.id);
     layout(
         &tag.name,
-        "",
         html! {
             p class="crumb" { a href={ "/" (section.plural) } { "← " (section.title) } }
             h1 { (tag.name) }
-            (work_filters(&path, query, false))
+            (work_filters(&path, query))
             p class="count" { (plural(total, "work")) }
             @if works.is_empty() {
                 p class="empty" { "Nothing here." }
@@ -298,7 +298,6 @@ pub fn work(
 
     layout(
         &work.title,
-        "",
         html! {
             article class="reader" {
                 header class="work-header" {
@@ -369,9 +368,9 @@ fn notes_section(label: &str, html: &str) -> Markup {
 
 /// A chapter without a title is shown by its number.
 fn chapter_title(titles: &[String], position: usize) -> String {
-    match &titles[position - 1] {
-        title if title.is_empty() => format!("Chapter {position}"),
-        title => title.clone(),
+    match position.checked_sub(1).and_then(|i| titles.get(i)) {
+        Some(title) if !title.is_empty() => title.clone(),
+        _ => format!("Chapter {position}"),
     }
 }
 
@@ -469,18 +468,14 @@ fn few(tags: &[TagRef]) -> Markup {
     }
 }
 
-/// Search, rating, sort, and direction in one row. `search` is only on the shelf.
-fn work_filters(path: &str, query: &WorkListQuery, search: bool) -> Markup {
+/// Search, rating, sort, and direction in one row.
+fn work_filters(path: &str, query: &WorkListQuery) -> Markup {
     let sorts = WorkSort::ALL.map(|sort| (sort.as_str(), sort.label()));
     let text = query.q.trim();
     html! {
         form class="filters" method="get" action=(path) {
-            @if search {
-                input type="search" name="q" value=(text)
-                    placeholder="Search title, author, summary, or tags";
-            } @else if !text.is_empty() {
-                input type="hidden" name="q" value=(text);
-            }
+            input type="search" name="q" value=(text)
+                placeholder="Search title, author, summary, or tags";
             select name="rating" aria-label="Rating" {
                 @for rating in RatingFilter::ALL {
                     option value=(rating.as_str()) selected[rating == query.rating] { (rating.label()) }

@@ -5,11 +5,30 @@
 (() => {
   const KEY = "ao3-nook-appearance";
   const defaults = { theme: "paper", width: "1", spacing: "1" };
+  const allowed = {
+    theme: new Set(["paper", "white", "sepia", "ao3", "night"]),
+    width: new Set(["0", "1", "2"]),
+    spacing: new Set(["0", "1", "2"]),
+  };
   const root = document.documentElement;
 
-  // Only the settings that exist: a saved text size from an older version is dropped.
-  const saved = { ...defaults, ...JSON.parse(localStorage.getItem(KEY)) };
-  let settings = Object.fromEntries(Object.keys(defaults).map((name) => [name, saved[name]]));
+  const readSaved = () => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(KEY));
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+
+  // Keep only known, valid values; anything else falls back to the default.
+  const saved = readSaved();
+  let settings = Object.fromEntries(
+    Object.entries(defaults).map(([name, fallback]) => [
+      name,
+      allowed[name].has(saved[name]) ? saved[name] : fallback,
+    ]),
+  );
 
   const apply = () => {
     for (const [name, value] of Object.entries(settings)) {
@@ -33,7 +52,11 @@
 
     const change = (changes) => {
       settings = { ...settings, ...changes };
-      localStorage.setItem(KEY, JSON.stringify(settings));
+      try {
+        localStorage.setItem(KEY, JSON.stringify(settings));
+      } catch {
+        // Storage can be disabled or full; still apply for this page view.
+      }
       apply();
       show();
     };
@@ -65,7 +88,10 @@
   // `/` focuses Search. ← and → follow the pager, or the chapter links, when not editing a field.
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target.matches("input, select, textarea")) return;
+    const target = event.target;
+    if (target instanceof Element && (target.matches("input, select, textarea") || target.isContentEditable)) {
+      return;
+    }
     if (event.key === "/") {
       const search = document.querySelector('input[type="search"]');
       if (!search) return;

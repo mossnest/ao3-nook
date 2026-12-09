@@ -45,7 +45,7 @@ A panel in the header, opened with `Aa`. The choices are saved in the browser (`
 `cargo test` does not run the script. Before a release, open a work with several chapters and the shelf with more than one page.
 
 1. Each theme and each width and spacing step changes the page, including the shelf. Reload keeps them. Reset returns the defaults. The theme does not flash on load.
-2. `/` focuses Search on the shelf. It does nothing while a field has the focus.
+2. `/` focuses Search on the shelf, tag lists, and tag pages. It does nothing while a field has the focus.
 3. ← and → turn the pager on the shelf, and the chapters on a work.
 4. The chapter list opens and closes with the script off, and each link goes to its chapter.
 5. The first chapter has no Previous, the last has no Next, and a one-chapter work has no links.

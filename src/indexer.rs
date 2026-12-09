@@ -5,15 +5,22 @@ use std::ffi::OsStr;
 use std::fmt::Display;
 use std::fs;
 use std::io;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Instant, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
 use tracing::{info, warn};
 
 use crate::database::{self, Stamp};
-use crate::parser;
+use crate::parser::{self, ParsedWork};
+
+/// How many files to read and parse in one parallel batch before writing them
+/// to SQLite. Keeps peak memory bounded on large libraries.
+const PARSE_BATCH: usize = 64;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Summary {
@@ -25,89 +32,213 @@ pub struct Summary {
     pub skipped: usize,
 }
 
+enum Candidate {
+    Unchanged {
+        path_str: String,
+        ao3_id: i64,
+    },
+    NeedsParse {
+        path: PathBuf,
+        path_str: String,
+        stamp: Stamp,
+    },
+}
+
 /// Everything is written in one transaction, so a run that fails changes nothing.
 pub fn index(conn: &mut Connection, dirs: &[PathBuf]) -> Result<Summary> {
     for dir in dirs {
         ensure!(dir.is_dir(), "folder does not exist: {}", dir.display());
     }
+    let started = Instant::now();
     let files = html_files(dirs)?;
+    let stored = database::stored_works(conn)?;
+
+    let mut summary = Summary::default();
+    let mut present = HashSet::with_capacity(files.len());
+    let mut candidates = Vec::with_capacity(files.len());
+    let mut needs_parse = 0;
+
+    for path in files {
+        let path_str = path_str(&path);
+        present.insert(path_str.clone());
+        // The stamp is taken before the file is read. A file that changes in between is read
+        // again by the next run, instead of keeping the stamp of text it does not hold.
+        let stamp = match stamp_of(&path) {
+            Ok(stamp) => stamp,
+            Err(error) => {
+                skip(&mut summary, &path_str, error);
+                continue;
+            }
+        };
+        if let Some(existing) = stored.get(&path_str)
+            && existing.stamp == stamp
+        {
+            candidates.push(Candidate::Unchanged {
+                path_str,
+                ao3_id: existing.ao3_id,
+            });
+        } else {
+            needs_parse += 1;
+            candidates.push(Candidate::NeedsParse {
+                path,
+                path_str,
+                stamp,
+            });
+        }
+    }
+
+    let mut missing: Vec<(&str, &str)> = stored
+        .iter()
+        .filter(|(path, _)| !present.contains(*path))
+        .map(|(path, work)| (path.as_str(), work.title.as_str()))
+        .collect();
+    missing.sort_unstable_by_key(|(path, _)| *path);
+
+    if needs_parse == 0 && missing.is_empty() {
+        summary.unchanged = candidates.len();
+        log_done(&summary, started);
+        return Ok(summary);
+    }
 
     let tx = conn.transaction()?;
-    let mut summary = Summary::default();
-    let mut seen_ids = HashSet::new();
-    for path in &files {
-        index_file(&tx, path, &mut seen_ids, &mut summary)?;
+    let mut seen_ids = HashSet::with_capacity(candidates.len());
+    let mut cleanup_tags = false;
+
+    for chunk in candidates.chunks(PARSE_BATCH) {
+        let to_parse: Vec<&Path> = chunk
+            .iter()
+            .filter_map(|candidate| match candidate {
+                Candidate::NeedsParse { path, .. } => Some(path.as_path()),
+                Candidate::Unchanged { .. } => None,
+            })
+            .collect();
+        let mut parsed = parse_batch(&to_parse).into_iter();
+
+        for candidate in chunk {
+            match candidate {
+                Candidate::Unchanged { path_str, ao3_id } => {
+                    if !seen_ids.insert(*ao3_id) {
+                        let reason = format!("work {ao3_id} is already indexed from another file");
+                        skip(&mut summary, path_str, reason);
+                    } else {
+                        summary.unchanged += 1;
+                    }
+                }
+                Candidate::NeedsParse {
+                    path_str, stamp, ..
+                } => {
+                    let work = match parsed.next().expect("one parse result per file") {
+                        Ok(work) => work,
+                        Err(reason) => {
+                            skip(&mut summary, path_str, reason);
+                            continue;
+                        }
+                    };
+                    // The earlier path wins, so the result is the same on every run.
+                    if !seen_ids.insert(work.ao3_id) {
+                        let reason =
+                            format!("work {} is already indexed from another file", work.ao3_id);
+                        skip(&mut summary, path_str, reason);
+                        continue;
+                    }
+
+                    if database::delete_other_work_at_path(&tx, path_str, work.ao3_id)? {
+                        cleanup_tags = true;
+                    }
+                    if database::upsert_work(&tx, path_str, *stamp, &work)? {
+                        info!("Added: {} ({path_str})", work.title);
+                        summary.added += 1;
+                    } else {
+                        info!("Updated: {} ({path_str})", work.title);
+                        summary.updated += 1;
+                        cleanup_tags = true;
+                    }
+                }
+            }
+        }
     }
 
-    let present: HashSet<String> = files.iter().map(|path| path_str(path)).collect();
-    for (title, path) in database::delete_works_not_in(&tx, &present)? {
-        info!("Removed: {title} ({path})");
-        summary.removed += 1;
+    for (path, title) in missing {
+        if database::delete_work_by_path(&tx, path)? {
+            info!("Removed: {title} ({path})");
+            summary.removed += 1;
+            cleanup_tags = true;
+        }
     }
-    database::delete_unused_tags(&tx)?;
+    if cleanup_tags {
+        database::delete_unused_tags(&tx)?;
+    }
     tx.commit()?;
 
-    info!(
-        "Done: {} added, {} updated, {} unchanged, {} removed, {} skipped",
-        summary.added, summary.updated, summary.unchanged, summary.removed, summary.skipped
-    );
+    log_done(&summary, started);
     Ok(summary)
 }
 
-fn index_file(
-    tx: &Connection,
-    path: &Path,
-    seen_ids: &mut HashSet<i64>,
-    summary: &mut Summary,
-) -> Result<()> {
-    let path_str = path_str(path);
-    // The stamp is taken before the file is read. A file that changes in between is read
-    // again by the next run, instead of keeping the stamp of text it does not hold.
-    let stamp = match stamp_of(path) {
-        Ok(stamp) => stamp,
-        Err(error) => return skip(summary, &path_str, error),
-    };
-
-    if let Some(stored) = database::stored_work_at_path(tx, &path_str)?
-        && stored.stamp == stamp
-    {
-        seen_ids.insert(stored.ao3_id);
-        summary.unchanged += 1;
-        return Ok(());
-    }
-
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => return skip(summary, &path_str, error),
-    };
-    let work = match std::str::from_utf8(&bytes)
-        .context("not UTF-8")
-        .and_then(parser::parse)
-    {
-        Ok(work) => work,
-        Err(error) => return skip(summary, &path_str, format!("{error:#}")),
-    };
-    // The earlier path wins, so the result is the same on every run.
-    if !seen_ids.insert(work.ao3_id) {
-        let reason = format!("work {} is already indexed from another file", work.ao3_id);
-        return skip(summary, &path_str, reason);
-    }
-
-    database::delete_other_work_at_path(tx, &path_str, work.ao3_id)?;
-    if database::upsert_work(tx, &path_str, stamp, &work)? {
-        info!("Added: {} ({path_str})", work.title);
-        summary.added += 1;
-    } else {
-        info!("Updated: {} ({path_str})", work.title);
-        summary.updated += 1;
-    }
-    Ok(())
+fn log_done(summary: &Summary, started: Instant) {
+    info!(
+        "Done in {:.2}s: {} added, {} updated, {} unchanged, {} removed, {} skipped",
+        started.elapsed().as_secs_f64(),
+        summary.added,
+        summary.updated,
+        summary.unchanged,
+        summary.removed,
+        summary.skipped
+    );
 }
 
-fn skip(summary: &mut Summary, path: &str, reason: impl Display) -> Result<()> {
+fn read_and_parse(path: &Path) -> Result<ParsedWork, String> {
+    let bytes = fs::read(path).map_err(|error| error.to_string())?;
+    std::str::from_utf8(&bytes)
+        .context("not UTF-8")
+        .and_then(parser::parse)
+        .map_err(|error| format!("{error:#}"))
+}
+
+/// Reads and parses `paths` in parallel, returning results in the same order.
+fn parse_batch(paths: &[&Path]) -> Vec<Result<ParsedWork, String>> {
+    if paths.len() <= 1 {
+        return paths.iter().map(|path| read_and_parse(path)).collect();
+    }
+    let workers = thread::available_parallelism()
+        .map(NonZeroUsize::get)
+        .unwrap_or(1)
+        .min(paths.len());
+    if workers <= 1 {
+        return paths.iter().map(|path| read_and_parse(path)).collect();
+    }
+
+    let next = AtomicUsize::new(0);
+    let partials: Vec<Vec<(usize, Result<ParsedWork, String>)>> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= paths.len() {
+                            break;
+                        }
+                        out.push((i, read_and_parse(paths[i])));
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut ordered: Vec<Option<Result<ParsedWork, String>>> =
+        (0..paths.len()).map(|_| None).collect();
+    for part in partials {
+        for (i, result) in part {
+            ordered[i] = Some(result);
+        }
+    }
+    ordered.into_iter().map(Option::unwrap).collect()
+}
+
+fn skip(summary: &mut Summary, path: &str, reason: impl Display) {
     warn!("Skipped {path}: {reason}");
     summary.skipped += 1;
-    Ok(())
 }
 
 fn stamp_of(path: &Path) -> io::Result<Stamp> {
@@ -443,12 +574,16 @@ mod tests {
         assert_eq!(summary.added, 1);
         assert_eq!(s.count("works"), 1);
         assert!(s.path_of(100003).ends_with("a.html"));
+        // Tags that belonged only to the replaced work are cleaned up.
+        assert_eq!(s.tag_names("author"), ["Anonymous"]);
     }
 
     #[test]
     fn of_two_files_for_one_work_the_first_path_wins_every_time() {
         let mut s = setup();
         s.write("b.html", BASIC);
+        s.index();
+        // Even when b.html is already indexed and unchanged, a new earlier path wins.
         s.write("a.html", BASIC);
 
         for _ in 0..3 {

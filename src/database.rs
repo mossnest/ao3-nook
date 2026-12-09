@@ -1,11 +1,13 @@
 //! The SQLite database. It is a cache of what is in the HTML files.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::time::Duration;
 
 use anyhow::{Result, bail};
-use rusqlite::{Connection, OptionalExtension, Row, named_params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, named_params, params_from_iter};
 use serde::{Deserialize, Serialize};
 
 use crate::parser::{Chapter, ParsedWork, TagKind};
@@ -71,6 +73,7 @@ pub fn open(path: &Path) -> Result<Connection> {
         fs::create_dir_all(parent)?;
     }
     let mut conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
 
@@ -104,107 +107,108 @@ pub struct Stamp {
 /// What the database remembers about the file at a path.
 pub struct StoredWork {
     pub ao3_id: i64,
+    pub title: String,
     pub stamp: Stamp,
 }
 
-pub fn stored_work_at_path(conn: &Connection, path: &str) -> Result<Option<StoredWork>> {
-    let stored = conn
-        .query_row(
-            "SELECT ao3_id, mtime, size, parser_version FROM works WHERE path = ?1",
-            [path],
-            |row| {
-                Ok(StoredWork {
-                    ao3_id: row.get(0)?,
-                    stamp: Stamp {
-                        mtime: row.get(1)?,
-                        size: row.get(2)?,
-                        parser_version: row.get(3)?,
-                    },
-                })
+/// Every stored work, keyed by its path.
+pub fn stored_works(conn: &Connection) -> Result<HashMap<String, StoredWork>> {
+    let mut stmt =
+        conn.prepare("SELECT path, ao3_id, title, mtime, size, parser_version FROM works")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            StoredWork {
+                ao3_id: row.get(1)?,
+                title: row.get(2)?,
+                stamp: Stamp {
+                    mtime: row.get(3)?,
+                    size: row.get(4)?,
+                    parser_version: row.get(5)?,
+                },
             },
-        )
-        .optional()?;
-    Ok(stored)
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<HashMap<_, _>>>()?)
 }
 
 /// A file that now holds a different work than the one stored for its path
-/// replaces that work.
-pub fn delete_other_work_at_path(conn: &Connection, path: &str, ao3_id: i64) -> Result<()> {
-    conn.execute(
-        "DELETE FROM works WHERE path = ?1 AND ao3_id != ?2",
-        (path, ao3_id),
-    )?;
-    Ok(())
+/// replaces that work. Returns `true` if a row was removed.
+pub fn delete_other_work_at_path(conn: &Connection, path: &str, ao3_id: i64) -> Result<bool> {
+    let mut stmt = conn.prepare_cached("DELETE FROM works WHERE path = ?1 AND ao3_id != ?2")?;
+    Ok(stmt.execute((path, ao3_id))? > 0)
 }
 
 /// Adds the work, or updates the one with the same `ao3_id`, with its tags and chapters.
 /// Returns `true` if it is new.
 pub fn upsert_work(conn: &Connection, path: &str, stamp: Stamp, work: &ParsedWork) -> Result<bool> {
-    let existed: bool = conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM works WHERE ao3_id = ?1)",
-        [work.ao3_id],
-        |row| row.get(0),
-    )?;
-    let work_id: i64 = conn.query_row(
-        "INSERT INTO works (
-             ao3_id, path, mtime, size, parser_version, title, author, summary, source_url,
-             published, updated, rating, language, words, chapters,
-             series, collections, author_notes, end_notes
-         ) VALUES (
-             :ao3_id, :path, :mtime, :size, :parser_version, :title, :author, :summary, :source_url,
-             :published, :updated, :rating, :language, :words, :chapters,
-             :series, :collections, :author_notes, :end_notes
-         )
-         ON CONFLICT (ao3_id) DO UPDATE SET
-             path = excluded.path,
-             mtime = excluded.mtime,
-             size = excluded.size,
-             parser_version = excluded.parser_version,
-             title = excluded.title,
-             author = excluded.author,
-             summary = excluded.summary,
-             source_url = excluded.source_url,
-             published = excluded.published,
-             updated = excluded.updated,
-             rating = excluded.rating,
-             language = excluded.language,
-             words = excluded.words,
-             chapters = excluded.chapters,
-             series = excluded.series,
-             collections = excluded.collections,
-             author_notes = excluded.author_notes,
-             end_notes = excluded.end_notes
-         RETURNING id",
-        named_params! {
-            ":ao3_id": work.ao3_id,
-            ":path": path,
-            ":mtime": stamp.mtime,
-            ":size": stamp.size,
-            ":parser_version": stamp.parser_version,
-            ":title": work.title,
-            ":author": work.authors.join(", "),
-            ":summary": work.summary,
-            ":source_url": work.source_url,
-            ":published": work.published,
-            ":updated": work.updated,
-            ":rating": work.rating,
-            ":language": work.language,
-            ":words": work.words,
-            ":chapters": work.chapters,
-            ":series": work.series.join(" | "),
-            ":collections": work.collections.join(" | "),
-            ":author_notes": work.author_notes,
-            ":end_notes": work.end_notes,
-        },
-        |row| row.get(0),
-    )?;
+    let existed: bool = conn
+        .prepare_cached("SELECT EXISTS (SELECT 1 FROM works WHERE ao3_id = ?1)")?
+        .query_row([work.ao3_id], |row| row.get(0))?;
+    let work_id: i64 = conn
+        .prepare_cached(
+            "INSERT INTO works (
+                 ao3_id, path, mtime, size, parser_version, title, author, summary, source_url,
+                 published, updated, rating, language, words, chapters,
+                 series, collections, author_notes, end_notes
+             ) VALUES (
+                 :ao3_id, :path, :mtime, :size, :parser_version, :title, :author, :summary, :source_url,
+                 :published, :updated, :rating, :language, :words, :chapters,
+                 :series, :collections, :author_notes, :end_notes
+             )
+             ON CONFLICT (ao3_id) DO UPDATE SET
+                 path = excluded.path,
+                 mtime = excluded.mtime,
+                 size = excluded.size,
+                 parser_version = excluded.parser_version,
+                 title = excluded.title,
+                 author = excluded.author,
+                 summary = excluded.summary,
+                 source_url = excluded.source_url,
+                 published = excluded.published,
+                 updated = excluded.updated,
+                 rating = excluded.rating,
+                 language = excluded.language,
+                 words = excluded.words,
+                 chapters = excluded.chapters,
+                 series = excluded.series,
+                 collections = excluded.collections,
+                 author_notes = excluded.author_notes,
+                 end_notes = excluded.end_notes
+             RETURNING id",
+        )?
+        .query_row(
+            named_params! {
+                ":ao3_id": work.ao3_id,
+                ":path": path,
+                ":mtime": stamp.mtime,
+                ":size": stamp.size,
+                ":parser_version": stamp.parser_version,
+                ":title": work.title,
+                ":author": work.authors.join(", "),
+                ":summary": work.summary,
+                ":source_url": work.source_url,
+                ":published": work.published,
+                ":updated": work.updated,
+                ":rating": work.rating,
+                ":language": work.language,
+                ":words": work.words,
+                ":chapters": work.chapters,
+                ":series": work.series.join(" | "),
+                ":collections": work.collections.join(" | "),
+                ":author_notes": work.author_notes,
+                ":end_notes": work.end_notes,
+            },
+            |row| row.get(0),
+        )?;
     replace_tags(conn, work_id, work)?;
     replace_chapters(conn, work_id, &work.chapter_list)?;
     Ok(!existed)
 }
 
 fn replace_chapters(conn: &Connection, work_id: i64, chapters: &[Chapter]) -> Result<()> {
-    conn.execute("DELETE FROM chapters WHERE work_id = ?1", [work_id])?;
+    conn.prepare_cached("DELETE FROM chapters WHERE work_id = ?1")?
+        .execute([work_id])?;
     let mut insert = conn.prepare_cached(
         "INSERT INTO chapters (work_id, position, title, html) VALUES (?1, ?2, ?3, ?4)",
     )?;
@@ -216,7 +220,13 @@ fn replace_chapters(conn: &Connection, work_id: i64, chapters: &[Chapter]) -> Re
 
 /// Authors are stored as tags of type `author`, so they can be browsed.
 fn replace_tags(conn: &Connection, work_id: i64, work: &ParsedWork) -> Result<()> {
-    conn.execute("DELETE FROM work_tags WHERE work_id = ?1", [work_id])?;
+    conn.prepare_cached("DELETE FROM work_tags WHERE work_id = ?1")?
+        .execute([work_id])?;
+    let mut insert_tag =
+        conn.prepare_cached("INSERT OR IGNORE INTO tags (type, name) VALUES (?1, ?2)")?;
+    let mut find_tag = conn.prepare_cached("SELECT id FROM tags WHERE type = ?1 AND name = ?2")?;
+    let mut link_tag =
+        conn.prepare_cached("INSERT OR IGNORE INTO work_tags (work_id, tag_id) VALUES (?1, ?2)")?;
     let authors = work
         .authors
         .iter()
@@ -226,50 +236,25 @@ fn replace_tags(conn: &Connection, work_id: i64, work: &ParsedWork) -> Result<()
         .iter()
         .map(|tag| (tag.kind.as_str(), tag.name.as_str()));
     for (kind, name) in authors.chain(others) {
-        conn.execute(
-            "INSERT OR IGNORE INTO tags (type, name) VALUES (?1, ?2)",
-            (kind, name),
-        )?;
-        let tag_id: i64 = conn.query_row(
-            "SELECT id FROM tags WHERE type = ?1 AND name = ?2",
-            (kind, name),
-            |row| row.get(0),
-        )?;
-        conn.execute(
-            "INSERT OR IGNORE INTO work_tags (work_id, tag_id) VALUES (?1, ?2)",
-            (work_id, tag_id),
-        )?;
+        insert_tag.execute((kind, name))?;
+        let tag_id: i64 = find_tag.query_row((kind, name), |row| row.get(0))?;
+        link_tag.execute((work_id, tag_id))?;
     }
     Ok(())
 }
 
-/// Deletes the works whose path is not in `present`. Returns the removed `(title, path)` pairs.
-pub fn delete_works_not_in(
-    conn: &Connection,
-    present: &HashSet<String>,
-) -> Result<Vec<(String, String)>> {
-    let mut stmt = conn.prepare("SELECT id, title, path FROM works")?;
-    let all = stmt
-        .query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get(1)?, row.get::<_, String>(2)?))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-
-    let mut removed = Vec::new();
-    for (id, title, path) in all {
-        if !present.contains(&path) {
-            conn.execute("DELETE FROM works WHERE id = ?1", [id])?;
-            removed.push((title, path));
-        }
-    }
-    Ok(removed)
+/// Deletes the work still stored at `path`. Returns `true` if a row was removed
+/// (false when the work was moved and already updated to its new path).
+pub fn delete_work_by_path(conn: &Connection, path: &str) -> Result<bool> {
+    let mut stmt = conn.prepare_cached("DELETE FROM works WHERE path = ?1")?;
+    Ok(stmt.execute([path])? > 0)
 }
 
 /// Authors, fandoms, relationships, and the rest share the `tags` table,
 /// so this cleans up all of them.
 pub fn delete_unused_tags(conn: &Connection) -> Result<()> {
     conn.execute(
-        "DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM work_tags)",
+        "DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM work_tags wt WHERE wt.tag_id = tags.id)",
         [],
     )?;
     Ok(())
@@ -378,8 +363,11 @@ impl RatingFilter {
 
 /// Narrows a list of works. The default keeps every work.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-pub struct Filter {
+pub struct Filter<'a> {
     pub rating: RatingFilter,
+    /// Matches title, author, summary, or any tag name. Empty matches all.
+    pub query: &'a str,
+    pub tag_id: Option<i64>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -543,47 +531,7 @@ fn work_order(sort: WorkSort, dir: Dir) -> String {
         WorkSort::Updated => "COALESCE(updated, published)",
         WorkSort::Words => "words",
     };
-    format!("{column} {d}, id {d}", d = dir.sql())
-}
-
-/// A condition for a `WHERE` clause, `1` when nothing is filtered.
-/// Only fixed words go into the SQL, never user input.
-fn filter_sql(filter: Filter) -> String {
-    match filter.rating.stored() {
-        Some(rating) => format!("rating = '{rating}'"),
-        None => "1".to_string(),
-    }
-}
-
-pub fn count_works(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row("SELECT COUNT(*) FROM works", [], |row| row.get(0))?)
-}
-
-pub fn count_works_matching(conn: &Connection, filter: Filter) -> Result<i64> {
-    Ok(conn.query_row(
-        &format!("SELECT COUNT(*) FROM works WHERE {}", filter_sql(filter)),
-        [],
-        |row| row.get(0),
-    )?)
-}
-
-pub fn list_works(
-    conn: &Connection,
-    filter: Filter,
-    sort: WorkSort,
-    dir: Dir,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<WorkItem>> {
-    work_items(
-        conn,
-        &format!(
-            "SELECT {WORK_ITEM_COLUMNS} FROM works WHERE {} ORDER BY {} LIMIT ?1 OFFSET ?2",
-            filter_sql(filter),
-            work_order(sort, dir)
-        ),
-        [limit, offset],
-    )
+    format!("{column} {d} NULLS LAST, id {d}", d = dir.sql())
 }
 
 /// `%` and `_` in the query match themselves.
@@ -597,98 +545,97 @@ fn like_pattern(query: &str) -> String {
     )
 }
 
-/// Title, author, summary, or a tag contains `query`. Case does not matter for ASCII letters.
-fn search_condition(filter: Filter) -> String {
-    format!(
-        "(title LIKE ?1 ESCAPE '\\'
-            OR author LIKE ?1 ESCAPE '\\'
-            OR summary LIKE ?1 ESCAPE '\\'
-            OR EXISTS (
-                SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
-                WHERE wt.work_id = works.id AND t.name LIKE ?1 ESCAPE '\\'))
-           AND {}",
-        filter_sql(filter)
-    )
+/// Builds a `WHERE` clause and its positional parameters (`?1`, `?2`, ...).
+fn filter_where(filter: Filter<'_>) -> (String, Vec<Value>) {
+    let mut clauses = Vec::new();
+    let mut params = Vec::new();
+    if let Some(rating) = filter.rating.stored() {
+        params.push(Value::Text(rating.to_string()));
+        clauses.push(format!("rating = ?{}", params.len()));
+    }
+    if let Some(tag_id) = filter.tag_id {
+        params.push(Value::Integer(tag_id));
+        clauses.push(format!(
+            "EXISTS (SELECT 1 FROM work_tags wt WHERE wt.work_id = works.id AND wt.tag_id = ?{})",
+            params.len()
+        ));
+    }
+    let query = filter.query.trim();
+    if !query.is_empty() {
+        params.push(Value::Text(like_pattern(query)));
+        let p = params.len();
+        clauses.push(format!(
+            "(title LIKE ?{p} ESCAPE '\\'
+              OR author LIKE ?{p} ESCAPE '\\'
+              OR summary LIKE ?{p} ESCAPE '\\'
+              OR EXISTS (
+                  SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
+                  WHERE wt.work_id = works.id AND t.name LIKE ?{p} ESCAPE '\\'))"
+        ));
+    }
+    let sql = if clauses.is_empty() {
+        "1".to_string()
+    } else {
+        clauses.join(" AND ")
+    };
+    (sql, params)
 }
 
-pub fn count_search_works(conn: &Connection, query: &str, filter: Filter) -> Result<i64> {
+pub fn count_works(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM works", [], |row| row.get(0))?)
+}
+
+pub fn count_works_matching(conn: &Connection, filter: Filter<'_>) -> Result<i64> {
+    let (where_sql, params) = filter_where(filter);
     Ok(conn.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM works WHERE {}",
-            search_condition(filter)
-        ),
-        [like_pattern(query)],
+        &format!("SELECT COUNT(*) FROM works WHERE {where_sql}"),
+        params_from_iter(params),
         |row| row.get(0),
     )?)
 }
 
-/// Works whose title, author, summary, or a tag contains `query`.
-/// `%` and `_` in the query match themselves. Case does not matter for ASCII letters.
-pub fn search_works(
+pub fn list_works(
     conn: &Connection,
-    query: &str,
-    filter: Filter,
+    filter: Filter<'_>,
     sort: WorkSort,
     dir: Dir,
     limit: i64,
     offset: i64,
 ) -> Result<Vec<WorkItem>> {
+    let (where_sql, mut params) = filter_where(filter);
+    let limit_param = params.len() + 1;
+    let offset_param = params.len() + 2;
+    params.push(Value::Integer(limit));
+    params.push(Value::Integer(offset));
     work_items(
         conn,
         &format!(
             "SELECT {WORK_ITEM_COLUMNS} FROM works
-             WHERE {}
+             WHERE {where_sql}
              ORDER BY {}
-             LIMIT ?2 OFFSET ?3",
-            search_condition(filter),
+             LIMIT ?{limit_param} OFFSET ?{offset_param}",
             work_order(sort, dir)
         ),
-        rusqlite::params![like_pattern(query), limit, offset],
+        params_from_iter(params),
     )
 }
 
-pub fn count_works_for_tag(conn: &Connection, tag_id: i64, filter: Filter) -> Result<i64> {
-    Ok(conn.query_row(
-        &format!(
-            "SELECT COUNT(*) FROM works
-             WHERE id IN (SELECT work_id FROM work_tags WHERE tag_id = ?1)
-               AND {}",
-            filter_sql(filter)
-        ),
-        [tag_id],
-        |row| row.get(0),
-    )?)
-}
-
-pub fn works_for_tag(
-    conn: &Connection,
-    tag_id: i64,
-    filter: Filter,
-    sort: WorkSort,
-    dir: Dir,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<WorkItem>> {
-    work_items(
-        conn,
-        &format!(
-            "SELECT {WORK_ITEM_COLUMNS} FROM works
-             WHERE id IN (SELECT work_id FROM work_tags WHERE tag_id = ?1)
-               AND {}
-             ORDER BY {}
-             LIMIT ?2 OFFSET ?3",
-            filter_sql(filter),
-            work_order(sort, dir)
-        ),
-        rusqlite::params![tag_id, limit, offset],
-    )
-}
-
-pub fn count_tags_of_kind(conn: &Connection, kind: TagKind) -> Result<i64> {
+pub fn count_tags_of_kind(conn: &Connection, kind: TagKind, query: &str) -> Result<i64> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Ok(conn.query_row(
+            "SELECT COUNT(*) FROM tags t
+             WHERE t.type = ?1 AND EXISTS (SELECT 1 FROM work_tags wt WHERE wt.tag_id = t.id)",
+            [kind.as_str()],
+            |row| row.get(0),
+        )?);
+    }
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM tags t
-         WHERE t.type = ?1 AND EXISTS (SELECT 1 FROM work_tags wt WHERE wt.tag_id = t.id)",
-        [kind.as_str()],
+         WHERE t.type = ?1
+           AND t.name LIKE ?2 ESCAPE '\\'
+           AND EXISTS (SELECT 1 FROM work_tags wt WHERE wt.tag_id = t.id)",
+        rusqlite::params![kind.as_str(), like_pattern(query)],
         |row| row.get(0),
     )?)
 }
@@ -696,6 +643,7 @@ pub fn count_tags_of_kind(conn: &Connection, kind: TagKind) -> Result<i64> {
 pub fn tags_of_kind(
     conn: &Connection,
     kind: TagKind,
+    query: &str,
     sort: TagSort,
     dir: Dir,
     limit: i64,
@@ -705,17 +653,38 @@ pub fn tags_of_kind(
         TagSort::Name => format!("t.name COLLATE NOCASE {}", dir.sql()),
         TagSort::Count => format!("count {}, t.name COLLATE NOCASE ASC", dir.sql()),
     };
+    let query = query.trim();
+    let (filter, params) = if query.is_empty() {
+        (
+            "",
+            vec![
+                Value::Text(kind.as_str().to_string()),
+                Value::Integer(limit),
+                Value::Integer(offset),
+            ],
+        )
+    } else {
+        (
+            "AND t.name LIKE ?4 ESCAPE '\\'",
+            vec![
+                Value::Text(kind.as_str().to_string()),
+                Value::Integer(limit),
+                Value::Integer(offset),
+                Value::Text(like_pattern(query)),
+            ],
+        )
+    };
     query_vec(
         conn,
         &format!(
             "SELECT t.id, t.name, COUNT(*) AS count
              FROM tags t JOIN work_tags wt ON wt.tag_id = t.id
-             WHERE t.type = ?1
+             WHERE t.type = ?1 {filter}
              GROUP BY t.id
              ORDER BY {order}
              LIMIT ?2 OFFSET ?3"
         ),
-        rusqlite::params![kind.as_str(), limit, offset],
+        params_from_iter(params),
         |row| {
             Ok(TagCount {
                 id: row.get(0)?,
@@ -1023,20 +992,15 @@ mod tests {
     }
 
     fn search_titles(conn: &Connection, query: &str) -> Vec<String> {
-        let works = search_works(
-            conn,
+        let filter = Filter {
             query,
-            Filter::default(),
-            WorkSort::Title,
-            Dir::Asc,
-            i64::MAX,
-            0,
-        )
-        .unwrap();
+            ..Filter::default()
+        };
+        let works = list_works(conn, filter, WorkSort::Title, Dir::Asc, i64::MAX, 0).unwrap();
         titles(works)
     }
 
-    fn all_works(conn: &Connection, filter: Filter, sort: WorkSort, dir: Dir) -> Vec<WorkItem> {
+    fn all_works(conn: &Connection, filter: Filter<'_>, sort: WorkSort, dir: Dir) -> Vec<WorkItem> {
         list_works(conn, filter, sort, dir, i64::MAX, 0).unwrap()
     }
 
@@ -1122,13 +1086,30 @@ mod tests {
             .query_row("SELECT id FROM tags", [], |row| row.get(0))
             .unwrap();
         let filtered = |rating| {
-            let filter = Filter { rating };
+            let filter = Filter {
+                rating,
+                ..Filter::default()
+            };
             let (sort, dir) = (WorkSort::Title, Dir::Asc);
             let listed = titles(all_works(&conn, filter, sort, dir));
-            let searched =
-                titles(search_works(&conn, "someone", filter, sort, dir, i64::MAX, 0).unwrap());
-            let of_tag =
-                titles(works_for_tag(&conn, tag_id, filter, sort, dir, i64::MAX, 0).unwrap());
+            let searched = titles(all_works(
+                &conn,
+                Filter {
+                    query: "someone",
+                    ..filter
+                },
+                sort,
+                dir,
+            ));
+            let of_tag = titles(all_works(
+                &conn,
+                Filter {
+                    tag_id: Some(tag_id),
+                    ..filter
+                },
+                sort,
+                dir,
+            ));
             assert_eq!(listed, searched);
             assert_eq!(listed, of_tag);
             listed
@@ -1145,16 +1126,30 @@ mod tests {
         let one = add_work(&conn, 1, "One", "", &[]);
         let two = add_work(&conn, 2, "Two", "", &[]);
         let three = add_work(&conn, 3, "Three", "", &[]);
+        add_work(&conn, 4, "Four", "", &[]); // missing words and dates
         describe(&conn, one, "", "1/1", 300, "2026-01-01", Some("2026-03-01"));
         describe(&conn, two, "", "1/1", 100, "2026-02-01", None);
         describe(&conn, three, "", "1/1", 200, "2026-01-15", None);
 
         let list = |sort, dir| titles(all_works(&conn, Filter::default(), sort, dir));
-        assert_eq!(list(WorkSort::Words, Dir::Asc), ["Two", "Three", "One"]);
-        assert_eq!(list(WorkSort::Words, Dir::Desc), ["One", "Three", "Two"]);
+        // Works without a word count or date stay at the end in either direction.
+        assert_eq!(
+            list(WorkSort::Words, Dir::Asc),
+            ["Two", "Three", "One", "Four"]
+        );
+        assert_eq!(
+            list(WorkSort::Words, Dir::Desc),
+            ["One", "Three", "Two", "Four"]
+        );
         // A work that was never updated counts from the day it was published.
-        assert_eq!(list(WorkSort::Updated, Dir::Asc), ["Three", "Two", "One"]);
-        assert_eq!(list(WorkSort::Updated, Dir::Desc), ["One", "Two", "Three"]);
+        assert_eq!(
+            list(WorkSort::Updated, Dir::Asc),
+            ["Three", "Two", "One", "Four"]
+        );
+        assert_eq!(
+            list(WorkSort::Updated, Dir::Desc),
+            ["One", "Two", "Three", "Four"]
+        );
     }
 
     #[test]
@@ -1221,30 +1216,32 @@ mod tests {
         );
         add_work(&conn, 2, "Two", "", &[("fandom", "B")]);
 
-        let names = |sort, dir| {
-            tags_of_kind(&conn, TagKind::Fandom, sort, dir, i64::MAX, 0)
+        let names = |query, sort, dir| {
+            tags_of_kind(&conn, TagKind::Fandom, query, sort, dir, i64::MAX, 0)
                 .unwrap()
                 .into_iter()
                 .map(|t| (t.name, t.count))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(count_tags_of_kind(&conn, TagKind::Fandom).unwrap(), 2);
+        assert_eq!(count_tags_of_kind(&conn, TagKind::Fandom, "").unwrap(), 2);
+        assert_eq!(count_tags_of_kind(&conn, TagKind::Fandom, "b").unwrap(), 1);
         assert_eq!(
-            names(TagSort::Name, Dir::Asc),
+            names("", TagSort::Name, Dir::Asc),
             [("a".into(), 1), ("B".into(), 2)]
         );
         assert_eq!(
-            names(TagSort::Name, Dir::Desc),
+            names("", TagSort::Name, Dir::Desc),
             [("B".into(), 2), ("a".into(), 1)]
         );
         assert_eq!(
-            names(TagSort::Count, Dir::Desc),
+            names("", TagSort::Count, Dir::Desc),
             [("B".into(), 2), ("a".into(), 1)]
         );
         assert_eq!(
-            names(TagSort::Count, Dir::Asc),
+            names("", TagSort::Count, Dir::Asc),
             [("a".into(), 1), ("B".into(), 2)]
         );
+        assert_eq!(names("b", TagSort::Count, Dir::Desc), [("B".into(), 2)]);
     }
 
     #[test]
@@ -1263,21 +1260,23 @@ mod tests {
 
         let fandom = get_tag(&conn, tags[1].id).unwrap().unwrap();
         assert_eq!(fandom, tags[1]);
-        let works = works_for_tag(
-            &conn,
-            fandom.id,
-            Filter::default(),
-            WorkSort::Title,
-            Dir::Asc,
-            i64::MAX,
-            0,
-        )
-        .unwrap();
+        let filter = Filter {
+            tag_id: Some(fandom.id),
+            ..Filter::default()
+        };
+        let works = list_works(&conn, filter, WorkSort::Title, Dir::Asc, i64::MAX, 0).unwrap();
         assert_eq!(titles(works), ["One", "Two"]);
+        assert_eq!(count_works_matching(&conn, filter).unwrap(), 2);
+
+        let narrowed = Filter {
+            query: "two",
+            ..filter
+        };
         assert_eq!(
-            count_works_for_tag(&conn, fandom.id, Filter::default()).unwrap(),
-            2
+            titles(list_works(&conn, narrowed, WorkSort::Title, Dir::Asc, i64::MAX, 0).unwrap()),
+            ["Two"]
         );
+        assert_eq!(count_works_matching(&conn, narrowed).unwrap(), 1);
         assert!(get_tag(&conn, 999).unwrap().is_none());
     }
 

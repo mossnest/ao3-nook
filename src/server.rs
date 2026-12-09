@@ -7,6 +7,7 @@ use std::net::SocketAddr;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Instant;
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -103,6 +104,11 @@ fn is_first_page(page: &i64) -> bool {
     *page <= 1
 }
 
+fn query_params<T: Serialize>(query: &T) -> Vec<(String, String)> {
+    let encoded = serde_urlencoded::to_string(query).expect("query serializes");
+    serde_urlencoded::from_str(&encoded).expect("query parses")
+}
+
 /// The shelf's query string. Defaults are left out of links.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct WorkListQuery {
@@ -125,48 +131,32 @@ impl WorkListQuery {
 
     /// The filters as query parameters, without the page.
     fn params(&self) -> Vec<(String, String)> {
-        let query = Self {
+        query_params(&Self {
             page: 1,
             ..self.clone()
-        };
-        let encoded = serde_urlencoded::to_string(query).expect("query serializes");
-        serde_urlencoded::from_str(&encoded).expect("query parses")
+        })
     }
 
-    fn filter(&self) -> Filter {
+    fn filter(&self, tag_id: Option<i64>) -> Filter<'_> {
         Filter {
             rating: self.rating,
+            query: &self.q,
+            tag_id,
         }
     }
-}
-
-fn tag_list_dir() -> Dir {
-    Dir::Desc
-}
-
-fn is_tag_list_dir(dir: &Dir) -> bool {
-    *dir == Dir::Desc
 }
 
 /// The query string of a tag name list. Default: most works first.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct TagListQuery {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    q: String,
     #[serde(default, skip_serializing_if = "is_default")]
     sort: TagSort,
-    #[serde(default = "tag_list_dir", skip_serializing_if = "is_tag_list_dir")]
+    #[serde(default, skip_serializing_if = "is_default")]
     dir: Dir,
     #[serde(default, skip_serializing_if = "is_first_page")]
     page: i64,
-}
-
-impl Default for TagListQuery {
-    fn default() -> Self {
-        Self {
-            sort: TagSort::Count,
-            dir: Dir::Desc,
-            page: 1,
-        }
-    }
 }
 
 impl TagListQuery {
@@ -175,12 +165,10 @@ impl TagListQuery {
     }
 
     fn params(&self) -> Vec<(String, String)> {
-        let query = Self {
+        query_params(&Self {
             page: 1,
             ..self.clone()
-        };
-        let encoded = serde_urlencoded::to_string(query).expect("query serializes");
-        serde_urlencoded::from_str(&encoded).expect("query parses")
+        })
     }
 }
 
@@ -321,17 +309,28 @@ async fn local_only(request: Request, next: Next) -> Response {
 /// Whether a `Host` header names this computer. A missing header is a
 /// non-browser client.
 fn names_this_computer(headers: &HeaderMap) -> bool {
-    let Some(host) = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-    else {
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let Some(host) = hosts.next() else {
         return true;
     };
-    let name = match host.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().map(|ip| format!("[{ip}]")),
-        None => host.split(':').next().map(str::to_string),
+    if hosts.next().is_some() {
+        return false;
+    }
+    let Ok(host) = host.to_str() else {
+        return false;
     };
-    matches!(name.as_deref(), Some("localhost" | "127.0.0.1" | "[::1]"))
+    let (name, rest) = match host.strip_prefix("[::1]") {
+        Some(rest) => ("[::1]", rest),
+        None => match host.find(':') {
+            Some(colon) => (&host[..colon], &host[colon..]),
+            None => (host, ""),
+        },
+    };
+    let valid_port = rest.is_empty()
+        || rest.strip_prefix(':').is_some_and(|port| {
+            port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+        });
+    valid_port && (name.eq_ignore_ascii_case("localhost") || matches!(name, "127.0.0.1" | "[::1]"))
 }
 
 /// A web page can point its own name at this computer (DNS rebinding) and then
@@ -497,6 +496,7 @@ async fn manage_index(
     let config = Config::load(&state.config_path)?;
     let db_path = state.db_path.clone();
     let dirs = config.dirs.clone();
+    let started = Instant::now();
     let indexed = tokio::task::spawn_blocking(move || {
         let _guard = guard;
         let mut conn = database::open(&db_path)?;
@@ -510,8 +510,13 @@ async fn manage_index(
         Ok(summary) => flash(
             &state,
             format!(
-                "Indexed: {} added, {} updated, {} unchanged, {} removed, {} skipped.",
-                summary.added, summary.updated, summary.unchanged, summary.removed, summary.skipped
+                "Indexed: {} added, {} updated, {} unchanged, {} removed, {} skipped ({:.1}s).",
+                summary.added,
+                summary.updated,
+                summary.unchanged,
+                summary.removed,
+                summary.skipped,
+                started.elapsed().as_secs_f64()
             ),
         ),
         Err(error) => flash(&state, format!("Index failed: {error:#}")),
@@ -532,21 +537,13 @@ async fn home(
     State(state): State<Shared>,
     Query(query): Query<WorkListQuery>,
 ) -> Result<Markup, AppError> {
-    let conn = db(&state);
-    let filter = query.filter();
-    let text = query.q.trim();
-    let offset = (query.page() - 1) * PAGE_SIZE;
-    let (total, works) = if text.is_empty() {
+    let (total, works) = {
+        let conn = db(&state);
+        let filter = query.filter(None);
+        let offset = (query.page() - 1) * PAGE_SIZE;
         (
             database::count_works_matching(&conn, filter)?,
             database::list_works(&conn, filter, query.sort, query.dir, PAGE_SIZE, offset)?,
-        )
-    } else {
-        (
-            database::count_search_works(&conn, text, filter)?,
-            database::search_works(
-                &conn, text, filter, query.sort, query.dir, PAGE_SIZE, offset,
-            )?,
         )
     };
     Ok(pages::home(&works, total, &query, PAGE_SIZE))
@@ -565,17 +562,21 @@ async fn tag_index(
     Query(query): Query<TagListQuery>,
     section: Section,
 ) -> Result<Markup, AppError> {
-    let conn = db(&state);
-    let total = database::count_tags_of_kind(&conn, section.kind)?;
-    let offset = (query.page() - 1) * LIST_PAGE_SIZE;
-    let tags = database::tags_of_kind(
-        &conn,
-        section.kind,
-        query.sort,
-        query.dir,
-        LIST_PAGE_SIZE,
-        offset,
-    )?;
+    let (total, tags) = {
+        let conn = db(&state);
+        let total = database::count_tags_of_kind(&conn, section.kind, &query.q)?;
+        let offset = (query.page() - 1) * LIST_PAGE_SIZE;
+        let tags = database::tags_of_kind(
+            &conn,
+            section.kind,
+            &query.q,
+            query.sort,
+            query.dir,
+            LIST_PAGE_SIZE,
+            offset,
+        )?;
+        (total, tags)
+    };
     Ok(pages::tag_index(
         section,
         &tags,
@@ -591,30 +592,36 @@ async fn tag_works(
     Query(query): Query<WorkListQuery>,
     section: Section,
 ) -> Result<Response, AppError> {
-    let conn = db(&state);
-    let tag = database::get_tag(&conn, id)?.filter(|tag| tag.kind == section.kind.as_str());
-    let Some(tag) = tag else {
-        return Ok(not_found());
+    let (tag, total, works) = {
+        let conn = db(&state);
+        let Some(tag) =
+            database::get_tag(&conn, id)?.filter(|tag| tag.kind == section.kind.as_str())
+        else {
+            return Ok(not_found());
+        };
+        let filter = query.filter(Some(id));
+        let total = database::count_works_matching(&conn, filter)?;
+        let offset = (query.page() - 1) * PAGE_SIZE;
+        let works = database::list_works(&conn, filter, query.sort, query.dir, PAGE_SIZE, offset)?;
+        (tag, total, works)
     };
-    let filter = query.filter();
-    let total = database::count_works_for_tag(&conn, id, filter)?;
-    let offset = (query.page() - 1) * PAGE_SIZE;
-    let works =
-        database::works_for_tag(&conn, id, filter, query.sort, query.dir, PAGE_SIZE, offset)?;
     Ok(pages::tag_works(section, &tag, &works, total, &query, PAGE_SIZE).into_response())
 }
 
 /// The reader: one chapter of a work, from the database. The original file is not opened.
 async fn work(State(state): State<Shared>, id: i64, position: usize) -> Result<Response, AppError> {
-    let conn = db(&state);
-    let Some(work) = database::get_work(&conn, id)? else {
-        return Ok(not_found());
+    let (work, html, titles, tags) = {
+        let conn = db(&state);
+        let Some(work) = database::get_work(&conn, id)? else {
+            return Ok(not_found());
+        };
+        let Some(html) = database::chapter_html(&conn, id, position)? else {
+            return Ok(not_found());
+        };
+        let titles = database::chapter_titles(&conn, id)?;
+        let tags = database::work_tags(&conn, id)?;
+        (work, html, titles, tags)
     };
-    let Some(html) = database::chapter_html(&conn, id, position)? else {
-        return Ok(not_found());
-    };
-    let titles = database::chapter_titles(&conn, id)?;
-    let tags = database::work_tags(&conn, id)?;
     Ok(pages::work(&work, &tags, &titles, position, &html).into_response())
 }
 
@@ -689,7 +696,9 @@ mod tests {
         .save(&config_path)
         .unwrap();
         let first_tag = |kind| {
-            database::tags_of_kind(&conn, kind, TagSort::Name, Dir::Asc, i64::MAX, 0).unwrap()[0].id
+            database::tags_of_kind(&conn, kind, "", TagSort::Name, Dir::Asc, i64::MAX, 0).unwrap()
+                [0]
+            .id
         };
         let fandom_id = first_tag(TagKind::Fandom);
         let author_id = first_tag(TagKind::Author);
@@ -884,10 +893,25 @@ mod tests {
         let shelf = shelf();
         let (_, _, body) = get(&shelf.app, "/fandoms").await;
         assert!(body.contains("Example Fandom"), "{body}");
+        assert!(body.contains(r#"type="search""#), "{body}");
+
+        let (_, _, body) = get(&shelf.app, "/fandoms?q=fandom+a").await;
+        assert!(body.contains("1 in total"), "{body}");
+        assert!(body.contains("Example Fandom A"), "{body}");
+        assert!(!body.contains("Example Fandom B"), "{body}");
 
         let (status, _, body) = get(&shelf.app, &format!("/fandom/{}", shelf.fandom_id)).await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains("Example One-Shot"), "{body}");
+        assert!(body.contains(r#"type="search""#), "{body}");
+
+        // Search narrows works inside a tag page too.
+        let (_, _, body) = get(
+            &shelf.app,
+            &format!("/fandom/{}?q=nothing-matches", shelf.fandom_id),
+        )
+        .await;
+        assert!(body.contains("0 works"), "{body}");
 
         let (_, _, body) = get(&shelf.app, &format!("/author/{}", shelf.author_id)).await;
         assert!(body.contains("1 work"), "{body}");
@@ -1300,6 +1324,7 @@ mod tests {
         let shelf = shelf();
         for host in [
             "localhost:7600",
+            "LOCALHOST:7600",
             "127.0.0.1",
             "127.0.0.1:7600",
             "[::1]:7600",
@@ -1315,6 +1340,9 @@ mod tests {
             "127.0.0.1.evil.example",
             "nook.lan:7600",
             "[::2]:7600",
+            "[::1]evil.example",
+            "127.0.0.1:80@evil.example",
+            "evil@localhost:7600",
             "",
         ] {
             assert_eq!(

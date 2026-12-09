@@ -37,7 +37,7 @@ work_tags  work_id, tag_id                       (primary key; also indexed by t
 - The schema version is in `PRAGMA user_version`. There are no migrations. On a mismatch the program stops and tells the user to run `reset` and then `index`.
 - Both `index` and `serve` create the database if it is missing.
 
-On every connection: **WAL mode**, so `serve` keeps working while `index` writes, and **foreign keys on**, so deleting a work deletes its `chapters` and `work_tags` rows. `index` does all its writes in one transaction. `serve` shares one connection behind a mutex. Hold the lock only while running a query.
+On every connection: **WAL mode**, so `serve` keeps working while `index` writes, a short busy timeout so brief write overlap waits instead of failing immediately, and **foreign keys on**, so deleting a work deletes its `chapters` and `work_tags` rows. `index` does all its writes in one transaction. `serve` shares one connection behind a mutex. Hold the lock only while running a query.
 
 The chapters make the file as big as the text of your library. That is fine for a cache you can delete.
 
@@ -45,7 +45,7 @@ The chapters make the file as big as the text of your library. That is fine for 
 
 `index` reads the folder list. If a listed folder does not exist, it stops with an error before changing anything.
 
-It collects the `.html` and `.htm` files from all folders, sorts them by path, and drops duplicates, so overlapping folders are fine. Then for each file:
+It collects the `.html` and `.htm` files from all folders, sorts them by path, and drops duplicates, so overlapping folders are fine. It loads the stored file stamps once; if nothing changed and nothing was removed, it finishes without opening a write transaction. Otherwise, for each file (reading and parsing changed files in parallel batches, then applying them in path order):
 
 1. If the work stored for this path has the same `mtime`, `size`, and `parser_version`, nothing changed. Remember its `ao3_id` as used and move on. The file is not read.
 2. Otherwise read and parse the file. On failure, log it and skip. The file time and size were taken before the read, so a file that changes meanwhile is read again by the next run.
