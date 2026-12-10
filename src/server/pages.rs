@@ -250,11 +250,11 @@ pub fn tag_works(
     page_size: i64,
 ) -> Markup {
     let path = format!("/{}/{}", section.singular, tag.id);
+    let heading = format!("{}: {}", section_label(&section), tag.name);
     layout(
-        &tag.name,
+        &heading,
         html! {
-            p class="crumb" { a href={ "/" (section.plural) } { "← " (section.title) } }
-            h1 { (tag.name) }
+            h1 { (heading) }
             (work_filters(&path, query))
             p class="count" { (plural(total, "work")) }
             @if works.is_empty() {
@@ -416,8 +416,10 @@ fn work_list(works: &[WorkItem]) -> Markup {
     html! {
         ul class="works" {
             @for work in works {
+                @let categories = work.categories.join(", ");
                 @let facts = [
                     work.rating.map(|rating| rating.label().to_string()),
+                    (!categories.is_empty()).then_some(categories),
                     work.words.map(|words| plural(words, "word")),
                     work.chapters.as_ref().map(|chapters| format!("Chapters {chapters}")),
                 ]
@@ -441,11 +443,21 @@ fn work_list(works: &[WorkItem]) -> Markup {
                             span class="date" title="Last updated" { (date) }
                         }
                     }
-                    @if !work.fandoms.is_empty() || !work.relationships.is_empty() {
+                    @if !work.fandoms.is_empty() {
+                        div class="fandoms" { (comma_list(work.fandoms.iter().map(tag_link))) }
+                    }
+                    @if !work.relationships.is_empty()
+                        || !work.characters.is_empty()
+                        || !work.additional.is_empty()
+                    {
                         div class="about" {
-                            (few(&work.fandoms))
-                            @if !work.fandoms.is_empty() && !work.relationships.is_empty() { " · " }
-                            (few(&work.relationships))
+                            (comma_list(
+                                work.relationships
+                                    .iter()
+                                    .chain(&work.characters)
+                                    .chain(&work.additional)
+                                    .map(tag_link),
+                            ))
                         }
                     }
                     @if !work.summary.is_empty() {
@@ -460,11 +472,14 @@ fn work_list(works: &[WorkItem]) -> Markup {
     }
 }
 
-/// The first two tags as links, and how many more there are.
-fn few(tags: &[TagRef]) -> Markup {
-    html! {
-        (comma_list(tags.iter().take(2).map(tag_link)))
-        @if tags.len() > 2 { " +" (tags.len() - 2) }
+/// The kind of a tag page, for its heading: `Author`, `Fandom`, and so on.
+fn section_label(section: &Section) -> &'static str {
+    match section.kind {
+        TagKind::Author => "Author",
+        TagKind::Fandom => "Fandom",
+        TagKind::Relationship => "Relationship",
+        TagKind::Character => "Character",
+        _ => "Tag",
     }
 }
 

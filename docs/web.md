@@ -26,8 +26,9 @@ GET  /static/style.css  settings.js
 - Tag lists (authors, fandoms, relationships, characters, tags): filter by name (`q`), `sort=name|count`, `dir=asc|desc`. Default: most works first.
 - Tag pages (`/fandom/<id>` and the rest) are the same work list, limited to that tag, with the same search, rating, and sort controls.
 - Search is a text match on title, author, summary, and tags. It is case-insensitive for ASCII only. `%` and `_` match themselves.
-- Each work in a list is a small card, to help you remember it: the title and author, a little larger than the rest, with the last update (the publish date if it was never updated) at the top right; its fandoms and relationships (the first two of each, then "+N"); the summary, cut to two lines; and the rating, words, and chapters at the bottom right. The authors, fandoms, and relationships link to their pages. Warnings, categories, characters, tags, and language are on the work page.
-- **30 works per page** on the shelf and on tag pages. **100 names per page** on the tag lists. Each list shows its total. The pager links the first and last pages and the ones around the current page, with a "go to page" box that keeps the filters. `page=1` is left out of URLs.
+- Each work in a list is a small card, to help you remember it: the title and author, a little larger than the rest, with the last update (the publish date if it was never updated) at the top right; its fandoms on their own line; its relationships, characters, and additional tags; the summary, cut to two lines; and the rating, categories, words, and chapters at the bottom right. The authors, fandoms, relationships, characters, and additional tags link to their pages. Warnings and language are on the work page.
+- A tag page is headed with its kind, such as `Author: name` or `Fandom: name`.
+- **20 works per page** on the shelf and on tag pages. **100 names per page** on the tag lists. Each list shows its total. The pager links the first and last pages and the ones around the current page, with a "go to page" box that keeps the filters. `page=1` is left out of URLs.
 - `/` focuses the search box. It is not focused when the page opens, so ← and → follow the pager right away.
 - `/random` redirects to a random work.
 

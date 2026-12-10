@@ -89,7 +89,7 @@ main {
 h1 { font-size: 1.6rem; line-height: 1.25; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
 
-.empty, .count, .crumb { color: var(--muted); }
+.empty, .count { color: var(--muted); }
 .count { margin: 0.75rem 0 0.5rem; }
 
 /* ---- Header ---- */
@@ -222,9 +222,9 @@ ul.works .top {
   gap: 0.1rem 1rem;
 }
 ul.works .heading { font-size: 1.15rem; }
-ul.works .date, ul.works .about, ul.works .facts { color: var(--muted); font-size: 0.9rem; }
+ul.works .date, ul.works .fandoms, ul.works .about, ul.works .facts { color: var(--muted); font-size: 0.9rem; }
 ul.works .date { white-space: nowrap; }
-ul.works .about a { color: inherit; }
+ul.works .fandoms a, ul.works .about a { color: inherit; }
 ul.works .facts { text-align: right; }
 ul.works .summary {
   margin: 0.2rem 0;

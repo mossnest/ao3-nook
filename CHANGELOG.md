@@ -9,6 +9,8 @@
 
 ### Changed
 
+- Works in a list show every fandom on its own line, then every relationship, character, and additional tag. The facts line includes categories. Lists show 20 works per page.
+- A tag page is headed with its kind, such as `Author: name`, and no longer has a back link.
 - Faster `index`: pre-compiled CSS selectors, cached SQLite statements, single-query stamp preload with no write transaction on no-op runs, and bounded parallel read/parse batches.
 - Works missing a word count or date always sort last (`NULLS LAST`) in both directions.
 - Tightened `Host` header validation, SQLite busy timeout, and `settings.js` storage/input guards.

@@ -416,10 +416,15 @@ pub struct WorkItem {
     pub chapters: Option<String>,
     /// The last update, or the publish date if the work was never updated.
     pub updated: Option<String>,
-    /// The author, fandom, and relationship tags. An anonymous work has no authors.
+    /// The author, fandom, relationship, character, and additional tags.
+    /// An anonymous work has no authors.
     pub authors: Vec<TagRef>,
     pub fandoms: Vec<TagRef>,
     pub relationships: Vec<TagRef>,
+    pub characters: Vec<TagRef>,
+    pub additional: Vec<TagRef>,
+    /// Category names, such as `F/F` and `Gen`.
+    pub categories: Vec<String>,
 }
 
 /// A work on its own page.
@@ -471,8 +476,7 @@ fn query_vec<T>(
 const WORK_ITEM_COLUMNS: &str =
     "id, title, author, summary, rating, words, chapters, COALESCE(updated, published)";
 
-/// Runs a query that selects `WORK_ITEM_COLUMNS`, then adds each work's authors, fandoms,
-/// and relationships.
+/// Runs a query that selects `WORK_ITEM_COLUMNS`, then adds each work's tags for the list.
 fn work_items(
     conn: &Connection,
     sql: &str,
@@ -493,31 +497,47 @@ fn work_items(
             authors: Vec::new(),
             fandoms: Vec::new(),
             relationships: Vec::new(),
+            characters: Vec::new(),
+            additional: Vec::new(),
+            categories: Vec::new(),
         })
     })?;
     let mut tags = conn.prepare_cached(
         "SELECT t.id, t.type, t.name
          FROM tags t JOIN work_tags wt ON wt.tag_id = t.id
-         WHERE wt.work_id = ?1 AND t.type IN (?2, ?3, ?4)
+         WHERE wt.work_id = ?1 AND t.type IN (?2, ?3, ?4, ?5, ?6, ?7)
          ORDER BY t.name COLLATE NOCASE",
     )?;
     let author = TagKind::Author.as_str();
     let fandom = TagKind::Fandom.as_str();
     let relationship = TagKind::Relationship.as_str();
+    let character = TagKind::Character.as_str();
+    let additional = TagKind::Additional.as_str();
+    let category = TagKind::Category.as_str();
     for work in &mut works {
         let found = tags
             .query_map(
-                rusqlite::params![work.id, author, fandom, relationship],
+                rusqlite::params![
+                    work.id,
+                    author,
+                    fandom,
+                    relationship,
+                    character,
+                    additional,
+                    category
+                ],
                 tag_ref,
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for tag in found {
-            let list = match tag.kind.as_str() {
-                kind if kind == author => &mut work.authors,
-                kind if kind == fandom => &mut work.fandoms,
-                _ => &mut work.relationships,
-            };
-            list.push(tag);
+            match tag.kind.as_str() {
+                kind if kind == author => work.authors.push(tag),
+                kind if kind == fandom => work.fandoms.push(tag),
+                kind if kind == relationship => work.relationships.push(tag),
+                kind if kind == character => work.characters.push(tag),
+                kind if kind == additional => work.additional.push(tag),
+                _ => work.categories.push(tag.name),
+            }
         }
     }
     Ok(works)
@@ -1059,6 +1079,7 @@ mod tests {
         assert_eq!(names(&work.authors), ["Someone"]);
         assert_eq!(names(&work.fandoms), ["Alpha", "Beta"]);
         assert_eq!(names(&work.relationships), ["A & B"]);
+        assert_eq!(names(&work.characters), ["A"]);
         assert_eq!(work.fandoms[0].kind, "fandom");
     }
 

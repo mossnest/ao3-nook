@@ -41,7 +41,7 @@ const STYLE_CSS: &str = include_str!("../static/style.css");
 const SETTINGS_JS: &str = include_str!("../static/settings.js");
 
 /// Works per shelf page.
-const PAGE_SIZE: i64 = 30;
+const PAGE_SIZE: i64 = 20;
 /// Authors, fandoms, and other tag names per list page.
 const LIST_PAGE_SIZE: i64 = 100;
 /// The largest page number taken from a link. Past the last page is empty anyway,
@@ -744,6 +744,8 @@ mod tests {
             "Example Fandom B",
             "Character A &amp; Character B",
             "Character A/Character C",
+            "Character A",
+            "Hurt/Comfort",
         ] {
             assert!(body.contains(&format!(">{name}</a>")), "{name}: {body}");
         }
@@ -751,7 +753,7 @@ mod tests {
             body.contains("Placeholder WIP summary with plural tag labels."),
             "{body}"
         );
-        let facts = r#"<div class="facts">Teen · 2,660 words · Chapters 3/?</div>"#;
+        let facts = r#"<div class="facts">Teen · Gen · 2,660 words · Chapters 3/?</div>"#;
         assert!(body.contains(facts), "{body}");
         let date = r#"<span class="date" title="Last updated">2026-03-15</span>"#;
         assert!(body.contains(date), "{body}");
@@ -902,6 +904,8 @@ mod tests {
 
         let (status, _, body) = get(&shelf.app, &format!("/fandom/{}", shelf.fandom_id)).await;
         assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<h1>Fandom: "), "{body}");
+        assert!(!body.contains("← "), "{body}");
         assert!(body.contains("Example One-Shot"), "{body}");
         assert!(body.contains(r#"type="search""#), "{body}");
 
