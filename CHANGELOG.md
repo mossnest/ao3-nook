@@ -1,19 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-10
 
 ### Added
 
-- Filter search box on tag lists (`/authors`, `/fandoms`, `/relationships`, `/characters`, `/tags`) and search box on tag work pages (`/author/<id>`, `/fandom/<id>`, etc.), all reachable with `/`.
-- Elapsed time shown in `index` logs and in the Manage index notice.
+- Search on tag lists and on tag pages. `/` focuses it.
 
 ### Changed
 
-- Works in a list show every fandom on its own line, then every relationship, character, and additional tag. The facts line includes categories. Lists show 20 works per page.
-- A tag page is headed with its kind, such as `Author: name`, and no longer has a back link.
-- Faster `index`: pre-compiled CSS selectors, cached SQLite statements, single-query stamp preload with no write transaction on no-op runs, and bounded parallel read/parse batches.
-- Works missing a word count or date always sort last (`NULLS LAST`) in both directions.
-- Tightened `Host` header validation, SQLite busy timeout, and `settings.js` storage/input guards.
+- Works in a list show every fandom, then every relationship, character, and additional tag. The facts line includes categories. Lists show 20 works per page.
+- A tag page is headed with its kind, such as `Author: name`.
+- `index` is faster, and reports how long it took.
+- Works missing a word count or date sort last.
 
 ## [0.5.0] - 2026-12-04
 

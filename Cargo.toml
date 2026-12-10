@@ -1,6 +1,6 @@
 [package]
 name = "ao3-nook"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 description = "A tiny, personal nook for downloaded AO3 works"
