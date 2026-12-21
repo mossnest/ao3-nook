@@ -44,6 +44,8 @@ The work's Notes (in `#preface`) and End Notes (`#endnotes`) are stored on the w
 
 Parser tests use made-up AO3-style HTML under `tests/fixtures/html/`, with placeholder names. They cover plural labels, anonymous works, and pseuds with series, and each chapter layout above.
 
+`demo/` holds six public-domain stories in the same format, with made-up tags and work IDs past AO3's range. It is for trying the app and for the screenshots in `docs/images/`. The release archives include it.
+
 ## EPUB (later)
 
 Not built. This is what a sample from AO3 shows, so the plan has something to stand on.

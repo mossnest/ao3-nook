@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A `demo` folder of public-domain stories to try the app with, also in the release archives.
+- Screenshots in the README, which now installs from Releases.
+
 ## [0.6.0] - 2026-12-10
 
 ### Added
