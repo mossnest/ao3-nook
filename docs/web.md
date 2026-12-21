@@ -44,7 +44,7 @@ GET  /static/style.css  settings.js
 
 ## `/raw/<id>`
 
-The original file, unchanged, for HTML. It is sent with `Content-Security-Policy: sandbox`, so scripts in it cannot run as part of the app. If the file is gone, the answer is 404. Reading a work does not need the file.
+The original file, unchanged. HTML is sent with `Content-Security-Policy: sandbox`, so scripts in it cannot run as part of the app. An EPUB is sent as a download (`application/epub+zip`, named `work-<id>.epub`), and the work page's link says "Original file (EPUB)". If the file is gone, the answer is 404. Reading a work does not need the file.
 
 ## Safety
 

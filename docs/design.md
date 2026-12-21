@@ -18,7 +18,7 @@ This is the entry point. The other documents go deeper:
 
 A local shelf for the AO3 works you already downloaded. It reads the details and the text inside each file, stores them in SQLite, and serves a small web page on your own computer where you can search, browse, pick a random work, and read it chapter by chapter.
 
-One program, one binary, for Linux, Windows, and macOS. You start it from a terminal and use it in your browser. It is made for AO3 and keeps its kinds of metadata apart (fandoms, relationships, characters, tags, categories, rating, warnings). Input is AO3's HTML download. EPUB comes in a later version.
+One program, one binary, for Linux, Windows, and macOS. You start it from a terminal and use it in your browser. It is made for AO3 and keeps its kinds of metadata apart (fandoms, relationships, characters, tags, categories, rating, warnings). Input is AO3's HTML or EPUB download.
 
 Not a downloader, AO3 API client, mirror, online service, ebook manager, media server, recommender, or sync service. It never changes your files. The reader shows your own files, not a copy of the AO3 site. The test for any new feature:
 
@@ -44,7 +44,7 @@ If not, skip it.
 ## Overview
 
 ```text
-HTML files  →  index (parse)  →  nook.sqlite (works, chapters, tags)  →  local web UI
+HTML / EPUB files  →  index (parse)  →  nook.sqlite (works, chapters, tags)  →  local web UI
      ↑
 your folders, never changed
 ```
@@ -58,13 +58,14 @@ Rust, edition 2024. Building needs a C compiler, because SQLite is compiled in.
 | Paths | `directories` |
 | SQLite | `rusqlite` (`bundled`) |
 | HTML parsing | `scraper` |
+| EPUB (zip) | `zip` |
 | Query strings | `serde_urlencoded` |
 | HTML pages | `maud` |
 | HTTP | `axum` + `tokio` |
 | Errors | `anyhow` |
 | Logging | `tracing` + `tracing-subscriber` |
 
-The modules are flat: CLI (`main`), `paths`, `config`, `parser`, `indexer`, `database`, `maintenance`, `server`. No plugins, no "any media type" layer, no repository layer.
+The modules are flat: CLI (`main`), `paths`, `config`, `epub`, `parser`, `indexer`, `database`, `maintenance`, `server`. No plugins, no "any media type" layer, no repository layer.
 
 The web UI is server-rendered HTML, CSS, and one small script. No frontend framework, no JSON API. `static/*` is compiled into the binary (`include_str!`), so there is nothing to install next to it.
 
@@ -115,7 +116,6 @@ Downloader, AO3 API, images as first-class objects, TXT input, OPDS and other se
 
 ## Later, if needed
 
-- **EPUB input.** The plan is in [library.md](library.md#epub-later).
 - **Entire work.** An option, like AO3's, to read every chapter on one page.
 - EPUB export.
 - Personal tags and notes. This data cannot be rebuilt from the files, so it needs its own file and a rule for keeping it when a file disappears.

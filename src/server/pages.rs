@@ -348,7 +348,13 @@ pub fn work(
                         }
                     }
                     p class="links" {
-                        a href={ "/raw/" (work.id) } { "Original file" }
+                        a href={ "/raw/" (work.id) } {
+                            @if crate::epub::is_epub(std::path::Path::new(&work.path)) {
+                                "Original file (EPUB)"
+                            } @else {
+                                "Original file"
+                            }
+                        }
                         " · "
                         a href=(work.source_url) { "On AO3" }
                     }

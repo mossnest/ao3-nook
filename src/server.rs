@@ -662,7 +662,7 @@ async fn work(State(state): State<Shared>, id: i64, position: usize) -> Result<R
     Ok(pages::work(&work, &tags, &titles, position, &html).into_response())
 }
 
-/// The original file, in a sandbox so it cannot run scripts.
+/// The original file: HTML in a sandbox so it cannot run scripts, an EPUB as a download.
 async fn raw(State(state): State<Shared>, Path(id): Path<i64>) -> Result<Response, AppError> {
     let path = database::work_path(&db(&state), id)?;
     let Some(path) = path else {
@@ -671,6 +671,19 @@ async fn raw(State(state): State<Shared>, Path(id): Path<i64>) -> Result<Respons
     let Some(bytes) = read_file(&path).await? else {
         return Ok(not_found());
     };
+    if crate::epub::is_epub(FsPath::new(&path)) {
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "application/epub+zip".to_string()),
+                (
+                    header::CONTENT_DISPOSITION,
+                    format!("attachment; filename=\"work-{id}.epub\""),
+                ),
+            ],
+            bytes,
+        )
+            .into_response());
+    }
     Ok((
         [
             (header::CONTENT_TYPE, "text/html; charset=utf-8"),
@@ -990,6 +1003,41 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(headers[header::CONTENT_TYPE], "text/html; charset=utf-8");
         assert_eq!(body, BASIC);
+    }
+
+    #[tokio::test]
+    async fn an_epub_reads_in_the_reader_and_downloads_as_itself() {
+        let dir = tempdir().unwrap();
+        let library = dir.path().join("library");
+        fs::create_dir(&library).unwrap();
+        let epub = crate::epub::fixture();
+        fs::write(library.join("example.epub"), &epub).unwrap();
+        let db_path = dir.path().join("nook.sqlite");
+        let mut conn = database::open(&db_path).unwrap();
+        indexer::index(&mut conn, std::slice::from_ref(&library)).unwrap();
+        let app = router(conn, dir.path().join("config.toml"), db_path);
+
+        let (status, _, page) = get(&app, "/works/1").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("Chapter 1: Example Beginning"), "{page}");
+        assert!(page.contains("Original file (EPUB)"), "{page}");
+
+        let response = app
+            .oneshot(Request::get("/raw/1").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/epub+zip"
+        );
+        assert!(
+            response.headers()[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap()
+                .starts_with("attachment")
+        );
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(body, epub);
     }
 
     #[tokio::test]

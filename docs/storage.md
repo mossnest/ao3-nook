@@ -45,11 +45,11 @@ The chapters make the file as big as the text of your library. That is fine for 
 
 `index` reads the folder list. If a listed folder does not exist, it stops with an error before changing anything.
 
-It collects the `.html` and `.htm` files from all folders, sorts them by path, and drops duplicates, so overlapping folders are fine. It loads the stored file stamps once; if nothing changed and nothing was removed, it finishes without opening a write transaction. Otherwise, for each file (reading and parsing changed files in parallel batches, then applying them in path order):
+It collects the `.html`, `.htm`, and `.epub` files from all folders, sorts them by path with HTML files before EPUB files, and drops duplicates, so overlapping folders are fine. It loads the stored file stamps once; if nothing changed and nothing was removed, it finishes without opening a write transaction. Otherwise, for each file (reading and parsing changed files in parallel batches, then applying them in path order):
 
 1. If the work stored for this path has the same `mtime`, `size`, and `parser_version`, nothing changed. Remember its `ao3_id` as used and move on. The file is not read.
 2. Otherwise read and parse the file. On failure, log it and skip. The file time and size were taken before the read, so a file that changes meanwhile is read again by the next run.
-3. If an earlier file in this run already used this `ao3_id`, log the conflict and skip. The earlier path wins, so the result is the same on every run.
+3. If an earlier file in this run already used this `ao3_id`, log the conflict and skip. The earlier file wins, so the result is the same on every run, and a work in both formats is read from its HTML.
 4. If a different work is stored at this path, delete it. Then insert the work, or update the row with the same `ao3_id`: path, file time, details, tags, and all its chapters.
 
 After all files:

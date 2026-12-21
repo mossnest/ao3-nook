@@ -444,6 +444,8 @@ pub struct Work {
     /// HTML.
     pub author_notes: Option<String>,
     pub end_notes: Option<String>,
+    /// The file the work was read from.
+    pub path: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -750,7 +752,7 @@ pub fn get_work(conn: &Connection, work_id: i64) -> Result<Option<Work>> {
     let work = conn
         .query_row(
             "SELECT id, title, author, summary, source_url,
-                    published, updated, language, words, chapters, author_notes, end_notes
+                    published, updated, language, words, chapters, author_notes, end_notes, path
              FROM works WHERE id = ?1",
             [work_id],
             |row| {
@@ -767,6 +769,7 @@ pub fn get_work(conn: &Connection, work_id: i64) -> Result<Option<Work>> {
                     chapters: row.get(9)?,
                     author_notes: row.get(10)?,
                     end_notes: row.get(11)?,
+                    path: row.get(12)?,
                 })
             },
         )

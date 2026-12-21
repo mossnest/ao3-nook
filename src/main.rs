@@ -1,5 +1,6 @@
 mod config;
 mod database;
+mod epub;
 mod indexer;
 mod maintenance;
 mod parser;

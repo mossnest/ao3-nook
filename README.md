@@ -1,6 +1,6 @@
 # ao3-nook
 
-A tiny, personal, local-first shelf and reader for AO3 works you have downloaded as HTML.
+A tiny, personal, local-first shelf and reader for AO3 works you have downloaded as HTML or EPUB.
 
 ![The shelf: a list of works with their tags](docs/images/shelf.png)
 

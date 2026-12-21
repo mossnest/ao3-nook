@@ -14,7 +14,7 @@ The files are the truth. The index only reads them, so there is nothing to repai
 
 The reader used to open the original file on each request and parse all of it. Now `index` cuts each work into chapters and stores their HTML.
 
-- **Why.** One chapter per page needs the chapters apart. EPUB later needs the same, and HTML and EPUB then reach the reader in one shape. A work whose file is gone stays readable until the next `index`.
+- **Why.** One chapter per page needs the chapters apart. EPUB needs the same, and HTML and EPUB reach the reader in one shape. A work whose file is gone stays readable until the next `index`.
 - **Not a file cache.** A second place to clean up, file names to make safe on Windows, and a way to drift from the database. A table is written in the same transaction as the work and deleted with it.
 - **HTML, not a parsed tree.** A tree for formats we may never export is a guess. The HTML is what the page shows.
 - **The cost.** The database grows to about the text of the library. It is a cache, so deleting it is still safe.
@@ -41,7 +41,7 @@ Fandom, relationship, character, additional tag, warning, and category are separ
 
 ## A work is recognized by its AO3 id
 
-The file name and the folder change. The id in the work's link does not. When two files hold the same work, the earlier path wins, so a run gives the same result every time.
+The file name and the folder change. The id in the work's link does not. When two files hold the same work, HTML wins over EPUB, then the earlier path, so a run gives the same result every time.
 
 ## This computer only
 
@@ -53,9 +53,11 @@ Manage, which changes the folder list, is also limited to this computer, to the 
 
 OPDS and other catalog protocols are left out. They are for apps that fetch files, and this is a place to read. It fits "not a media server".
 
-## EPUB later, from the preface
+## EPUB is put back into the download's shape
 
-An AO3 EPUB has typed tags in its preface file, the same as the HTML, and a flat untyped list in its OPF. So the preface is read, not the OPF. See [library.md](library.md#epub-later). It waits until there are real files to test with, including a long work, since Calibre may split a chapter across files.
+An AO3 EPUB is Calibre's cut of the same HTML. Its preface has typed tags, the same as the HTML, and its OPF a flat untyped list. So the spine's files are joined back into one document shaped like the download, and the one parser reads both. A second parser for EPUB would repeat every rule and drift. See [library.md](library.md#epub).
+
+The cost is that it rests on Calibre keeping AO3's ids and a few classes. It was built on a single EPUB from AO3.
 
 ## Three systems, by `directories`
 

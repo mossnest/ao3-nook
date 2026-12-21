@@ -7,6 +7,7 @@
 - A `demo` folder of public-domain stories to try the app with, also in the release archives.
 - Screenshots in the README, which now installs from Releases.
 - Manage sets the port, and its About section shows the version, the source, and the license.
+- Reads AO3's EPUB downloads like the HTML. A work in both formats is read from its HTML.
 
 ### Changed
 

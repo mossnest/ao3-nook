@@ -1,4 +1,4 @@
-//! `index`: reads the listed folders and brings the database in line with the HTML files.
+//! `index`: reads the listed folders and brings the database in line with the HTML and EPUB files.
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use tracing::{info, warn};
 
 use crate::database::{self, Stamp};
+use crate::epub;
 use crate::parser::{self, ParsedWork};
 
 /// How many files to read and parse in one parallel batch before writing them
@@ -50,7 +51,7 @@ pub fn index(conn: &mut Connection, dirs: &[PathBuf]) -> Result<Summary> {
         ensure!(dir.is_dir(), "folder does not exist: {}", dir.display());
     }
     let started = Instant::now();
-    let files = html_files(dirs)?;
+    let files = work_files(dirs)?;
     let stored = database::stored_works(conn)?;
 
     let mut summary = Summary::default();
@@ -134,7 +135,8 @@ pub fn index(conn: &mut Connection, dirs: &[PathBuf]) -> Result<Summary> {
                             continue;
                         }
                     };
-                    // The earlier path wins, so the result is the same on every run.
+                    // The earlier file wins (HTML before EPUB, then by path), so the result
+                    // is the same on every run.
                     if !seen_ids.insert(work.ao3_id) {
                         let reason =
                             format!("work {} is already indexed from another file", work.ao3_id);
@@ -188,10 +190,14 @@ fn log_done(summary: &Summary, started: Instant) {
 
 fn read_and_parse(path: &Path) -> Result<ParsedWork, String> {
     let bytes = fs::read(path).map_err(|error| error.to_string())?;
-    std::str::from_utf8(&bytes)
-        .context("not UTF-8")
-        .and_then(parser::parse)
-        .map_err(|error| format!("{error:#}"))
+    let parsed = if epub::is_epub(path) {
+        parser::parse_epub(&bytes)
+    } else {
+        std::str::from_utf8(&bytes)
+            .context("not UTF-8")
+            .and_then(parser::parse)
+    };
+    parsed.map_err(|error| format!("{error:#}"))
 }
 
 /// Reads and parses `paths` in parallel, returning results in the same order.
@@ -254,26 +260,27 @@ fn stamp_of(path: &Path) -> io::Result<Stamp> {
     })
 }
 
-/// Every `.html` / `.htm` file under the folders, sorted, without duplicates.
-/// Symlinks are not followed.
-fn html_files(dirs: &[PathBuf]) -> Result<Vec<PathBuf>> {
+/// Every `.html` / `.htm` / `.epub` file under the folders, without duplicates.
+/// HTML files come first, so a work in both formats is read from its HTML. Each
+/// group is sorted by path. Symlinks are not followed.
+fn work_files(dirs: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for dir in dirs {
-        collect_html_files(dir, &mut files)?;
+        collect_work_files(dir, &mut files)?;
     }
-    files.sort();
+    files.sort_by(|a, b| (epub::is_epub(a), a).cmp(&(epub::is_epub(b), b)));
     files.dedup();
     Ok(files)
 }
 
-fn collect_html_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+fn collect_work_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            collect_html_files(&path, files)?;
-        } else if kind.is_file() && is_html(&path) {
+            collect_work_files(&path, files)?;
+        } else if kind.is_file() && (is_html(&path) || epub::is_epub(&path)) {
             files.push(path);
         }
     }
@@ -330,10 +337,10 @@ mod tests {
     impl Setup {
         /// Writes a file with a file time of its own, since two writes in a row can
         /// get the same one.
-        fn write(&self, name: &str, html: &str) {
+        fn write(&self, name: &str, contents: impl AsRef<[u8]>) {
             let path = self.library.join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, html).unwrap();
+            fs::write(path, contents).unwrap();
             self.set_mtime(name, self.clock.replace(self.clock.get() + 1));
         }
 
@@ -401,6 +408,26 @@ mod tests {
     }
 
     #[test]
+    fn indexes_an_epub() {
+        let mut s = setup();
+        s.write("example.epub", crate::epub::fixture());
+        assert_eq!(s.index().added, 1);
+        assert_eq!(s.count("chapters"), 3);
+        assert_eq!(s.tag_names("fandom"), ["Example Fandom"]);
+        assert_eq!(s.index().unchanged, 1);
+    }
+
+    #[test]
+    fn a_work_in_both_formats_is_read_from_its_html() {
+        let mut s = setup();
+        s.write("a.epub", crate::epub::fixture());
+        s.write("z.html", BASIC.replace("100001", "100005"));
+        let summary = s.index();
+        assert_eq!((summary.added, summary.skipped), (1, 1));
+        assert!(s.path_of(100005).ends_with("z.html"));
+    }
+
+    #[test]
     fn stores_the_details_and_tags() {
         let mut s = setup();
         s.write("basic.html", BASIC);
@@ -451,7 +478,7 @@ mod tests {
 
         s.write(
             "a.html",
-            &BASIC.replace("Example One-Shot", "Renamed One-Shot"),
+            BASIC.replace("Example One-Shot", "Renamed One-Shot"),
         );
         let summary = s.index();
 
@@ -472,7 +499,7 @@ mod tests {
         // Same length, and the file time of the first write.
         s.write(
             "a.html",
-            &BASIC.replace("Example One-Shot", "Renamed One-Shot"),
+            BASIC.replace("Example One-Shot", "Renamed One-Shot"),
         );
         s.set_mtime("a.html", FIRST_WRITE);
         let summary = s.index();
@@ -508,7 +535,7 @@ mod tests {
 
         s.write(
             "wip.html",
-            &PLURALS_WIP.replace("The second placeholder chapter.", "Changed text."),
+            PLURALS_WIP.replace("The second placeholder chapter.", "Changed text."),
         );
         s.index();
 

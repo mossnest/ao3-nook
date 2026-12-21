@@ -1,4 +1,5 @@
-//! Reads the details out of an AO3 download (the HTML file AO3 gives you).
+//! Reads the details out of an AO3 download: the HTML file AO3 gives you, or its EPUB
+//! (see `epub`).
 
 use std::sync::LazyLock;
 
@@ -99,12 +100,26 @@ pub struct ParsedWork {
 }
 
 pub fn parse(html: &str) -> Result<ParsedWork> {
+    parse_document(html, false)
+}
+
+/// An AO3 EPUB. Its chapter headings are only the chapter's title, so they get the
+/// `Chapter N: ` an HTML download has.
+pub fn parse_epub(bytes: &[u8]) -> Result<ParsedWork> {
+    parse_document(&crate::epub::to_html(bytes)?, true)
+}
+
+fn parse_document(html: &str, epub: bool) -> Result<ParsedWork> {
     let doc = Html::parse_document(html);
     let document = doc.root_element();
-    let root = first(document, sel!("#preface")).unwrap_or(document);
-    let meta = first(root, sel!(".meta"))
+    let root = first(document, sel!("#preface"));
+    // Calibre renames `.meta` in an EPUB, so the preface itself is the block there.
+    let meta = root
+        .and_then(|root| first(root, sel!(".meta")))
         .or_else(|| first(document, sel!(".meta")))
+        .or(root)
         .context("no .meta block")?;
+    let root = root.unwrap_or(document);
 
     let title = first(meta, sel!("h1")).map(text).unwrap_or_default();
     anyhow::ensure!(!title.is_empty(), "no title");
@@ -153,7 +168,7 @@ pub fn parse(html: &str) -> Result<ParsedWork> {
         author_notes: labeled_html(meta, "Notes"),
         end_notes: first(document, sel!("#endnotes"))
             .and_then(|end| labeled_html(end, "End Notes")),
-        chapter_list: chapters(document),
+        chapter_list: chapters(document, epub),
         tags,
         rating,
         language,
@@ -278,11 +293,15 @@ fn labeled_html(scope: ElementRef, label: &str) -> Option<String> {
 }
 
 /// The chapters of a download. Inside `#chapters`, a chapter starts at each
-/// `div.meta.group` (its heading, and its own summary and notes) and runs until the next
-/// one. Its title is the heading's text, and the heading itself is left out. A work with
-/// one chapter has no such group: the `h2.toc-heading` there repeats the work's title and
-/// is left out too. Without `#chapters`, the whole body is one chapter.
-fn chapters(document: ElementRef) -> Vec<Chapter> {
+/// `div.meta.group`, or any block with an `h2.heading` (Calibre renames the group in an
+/// EPUB). That block holds the heading and the chapter's own summary and notes, and the
+/// chapter runs until the next one. Its title is the heading's text, and the heading
+/// itself is left out. A work with one chapter has no such group: the `h2.toc-heading`
+/// there repeats the work's title and is left out too. Empty blocks, such as Calibre's
+/// page breaks, are left out. Without `#chapters`, the whole body is one chapter.
+///
+/// `epub`: a heading that is only the title gets `Chapter N: ` in front.
+fn chapters(document: ElementRef, epub: bool) -> Vec<Chapter> {
     let Some(container) = first(document, sel!("#chapters")) else {
         let html = first(document, sel!("body")).map(|body| body.inner_html().trim().to_string());
         return vec![Chapter {
@@ -293,17 +312,21 @@ fn chapters(document: ElementRef) -> Vec<Chapter> {
 
     let mut chapters: Vec<Chapter> = Vec::new();
     for child in container.children().filter_map(ElementRef::wrap) {
-        if has_classes(child, &["meta", "group"]) {
+        if has_classes(child, &["meta", "group"]) || first(child, sel!("h2.heading")).is_some() {
             let heading = first(child, sel!("h2"));
             let mut html = child.inner_html();
             if let Some(heading) = heading {
                 html = html.replacen(&heading.html(), "", 1);
             }
+            let mut title = heading.map(text).unwrap_or_default();
+            if epub && !title.is_empty() && !is_numbered(&title) {
+                title = format!("Chapter {}: {title}", chapters.len() + 1);
+            }
             chapters.push(Chapter {
-                title: heading.map(text).unwrap_or_default(),
+                title,
                 html: html.trim().to_string(),
             });
-        } else if has_classes(child, &["toc-heading"]) {
+        } else if has_classes(child, &["toc-heading"]) || is_empty(child) {
             continue;
         } else if let Some(chapter) = chapters.last_mut() {
             chapter.html += &child.html();
@@ -318,6 +341,19 @@ fn chapters(document: ElementRef) -> Vec<Chapter> {
         chapters.push(Chapter::default());
     }
     chapters
+}
+
+/// `Chapter 2`, or `Chapter 2: Title`.
+fn is_numbered(title: &str) -> bool {
+    title
+        .strip_prefix("Chapter ")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| c.is_ascii_digit())
+}
+
+/// No text and no picture.
+fn is_empty(element: ElementRef) -> bool {
+    element.text().all(|text| text.trim().is_empty()) && first(element, sel!("img")).is_none()
 }
 
 fn has_classes(element: ElementRef, classes: &[&str]) -> bool {
@@ -549,5 +585,49 @@ mod tests {
     #[test]
     fn a_file_that_is_not_an_ao3_download_is_an_error() {
         assert!(parse("<html><body><p>hello</p></body></html>").is_err());
+    }
+
+    #[test]
+    fn an_epub_reads_like_the_download() {
+        let work = parse_epub(&crate::epub::fixture()).unwrap();
+        assert_eq!(work.title, "Example EPUB");
+        assert_eq!(work.ao3_id, 100005);
+        assert_eq!(work.authors, ["ExampleAuthor"]);
+        assert_eq!(work.rating.as_deref(), Some("General Audiences"));
+        assert_eq!(
+            names(&work, TagKind::Character),
+            ["Character A", "Character B"]
+        );
+        assert_eq!(work.summary, "A placeholder summary for the EPUB fixture.");
+        assert_eq!(work.words, Some(1200));
+        assert_eq!(work.chapters.as_deref(), Some("3/3"));
+        assert_eq!(work.published.as_deref(), Some("2026-04-01"));
+        assert!(
+            work.author_notes
+                .unwrap()
+                .contains("Placeholder work notes.")
+        );
+        assert!(work.end_notes.unwrap().contains("Placeholder end notes."));
+    }
+
+    #[test]
+    fn epub_chapters_are_numbered_and_may_span_files() {
+        let work = parse_epub(&crate::epub::fixture()).unwrap();
+        let titles: Vec<&str> = work.chapter_list.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Chapter 1: Example Beginning",
+                "Chapter 2",
+                "Chapter 3: Example End"
+            ]
+        );
+        let first = &work.chapter_list[0].html;
+        assert!(first.contains("Placeholder chapter notes."), "{first}");
+        assert!(first.contains("Placeholder chapter end notes."), "{first}");
+        assert!(!first.contains("calibre_pb"), "{first}");
+        let third = &work.chapter_list[2].html;
+        assert!(third.contains("starts here"), "{third}");
+        assert!(third.contains("goes on in the next file"), "{third}");
     }
 }

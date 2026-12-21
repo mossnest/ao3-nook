@@ -4,7 +4,7 @@ How a downloaded file becomes a work and its chapters. See [storage.md](storage.
 
 ## Which files count
 
-`index` walks each listed folder and its subfolders for `.html` and `.htm` files. Symlinks are not followed. There is no file watcher. The files are only read.
+`index` walks each listed folder and its subfolders for `.html`, `.htm`, and `.epub` files. Symlinks are not followed. There is no file watcher. The files are only read.
 
 A file with no AO3 work link is logged and skipped. So is a file that fails to parse. A skipped file does not remove a work that was stored from it before.
 
@@ -34,7 +34,7 @@ A chapter is stored as its own row: a title and the chapter's HTML, unchanged. T
 
 | In the file | Chapters |
 | --- | --- |
-| Several chapters | Inside `#chapters`, a chapter starts at each `div.meta.group` and runs to the next one. The group's `h2` is the title, and is left out of the text. The chapter's own summary and notes come first, then its text and its end notes. |
+| Several chapters | Inside `#chapters`, a chapter starts at each `div.meta.group`, or any block with an `h2.heading`, and runs to the next one. The `h2` is the title, and is left out of the text. The chapter's own summary and notes come first, then its text and its end notes. Empty blocks are left out. |
 | One chapter | `#chapters` has an `h2.toc-heading` that repeats the work's title, and a `div.userstuff`. The heading is left out, and the chapter has no title. |
 | No `#chapters` | The whole `body` is one chapter. |
 
@@ -42,17 +42,22 @@ The work's Notes (in `#preface`) and End Notes (`#endnotes`) are stored on the w
 
 ## Tests
 
-Parser tests use made-up AO3-style HTML under `tests/fixtures/html/`, with placeholder names. They cover plural labels, anonymous works, and pseuds with series, and each chapter layout above.
+Parser tests use made-up AO3-style HTML under `tests/fixtures/html/`, with placeholder names. They cover plural labels, anonymous works, and pseuds with series, and each chapter layout above. `tests/fixtures/epub/` is a made-up EPUB, unzipped, laid out like AO3's: a preface split in two files, Calibre's class names, and a chapter that runs into the next file. The tests zip it.
 
 `demo/` holds six public-domain stories in the same format, with made-up tags and work IDs past AO3's range. It is for trying the app and for the screenshots in `docs/images/`. The release archives include it.
 
-## EPUB (later)
+## EPUB
 
-Not built. This is what a sample from AO3 shows, so the plan has something to stand on.
+AO3 makes its EPUB with Calibre from the same HTML. Calibre splits it into files, at page breaks and between chapters, and renames most classes (`.meta` becomes `calibre1`). It keeps the ids `#preface`, `#chapters`, `#afterword`, and `#endnotes`, and `dl.tags`, `.byline`, and `h2.heading`.
 
-- AO3 makes its EPUB with Calibre from the same HTML. It has a preface file with the same `dl.tags` block and the same work link, one file per chapter, and an end-notes file.
-- **Metadata comes from that preface, not from the OPF.** The OPF has a flat `dc:subject` list with no types, and its identifier is a UUID.
-- Chapters come from the spine, into the same `chapters` rows as HTML. Calibre splits large files, so one chapter may take several. Check with a long work before building.
-- Reading a work does not open the EPUB: its text is already in the database.
-- `/raw/<id>` sends an EPUB as a download. There are no images to serve.
-- If the same work is in both formats, the earlier path wins, as it does for two HTML copies.
+So `epub` puts the download back together, and `parser` reads it like HTML:
+
+- `META-INF/container.xml` names the OPF. The OPF's spine gives the files in reading order.
+- Each file's `#preface`, `#chapters`, and `#afterword` are joined into one of each, in that order.
+- **Metadata comes from the preface, not from the OPF.** The OPF has a flat `dc:subject` list with no types, and its identifier is a UUID. Without `.meta`, the preface itself is the block the details are read from.
+- A chapter heading in an EPUB is only the chapter's title. It gets `Chapter N: ` in front, as in the HTML. `Chapter 2` alone stays as it is.
+- A link to another file in the book, such as `part_004.html#endnotes`, becomes `#endnotes`. This is the only change made to the stored HTML.
+- If the same work is in both formats, the HTML wins: `index` reads HTML files first.
+- Reading a work does not open the EPUB: its text is already in the database. `/raw/<id>` sends it as a download.
+
+Only one EPUB from AO3 was there to build this on. One-shots, untitled chapters, and very long chapters follow the same rules as the HTML, but have not been seen in an EPUB yet.
