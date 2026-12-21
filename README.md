@@ -8,46 +8,43 @@ A tiny, personal, local-first shelf and reader for AO3 works you have downloaded
 
 ## Features
 
-- One small program, about 3 MB, with the web interface built in. Nothing else to install.
+- A single small program (about a 3 MB download) with the web interface built in.
+- Runs locally. Nothing is uploaded, and no account is needed.
 - Your downloads stay where they are. The index can be rebuilt any time.
-- Read one chapter per page, with ← and → to turn pages.
+- Read one chapter per page, with keyboard shortcuts to turn pages.
 - Browse and search by author, fandom, relationship, character, and tag.
-- Themes, text width, and line spacing.
-- Runs only on your computer.
+- Customizable themes, text width, and line spacing.
 
-## Install
+## Download and run
 
-Download the archive for your system from [Releases](https://github.com/mossnest/ao3-nook/releases/latest). The binaries are not signed.
+Download the archive for your system from [Releases](https://github.com/mossnest/ao3-nook/releases/latest), unpack it, and run `ao3-nook`. Keep it running while you read.
 
-### Linux (x86_64)
+### Windows (x86_64)
 
-```bash
-tar -xzf ao3-nook-*-x86_64-unknown-linux-gnu.tar.gz
-mkdir -p ~/.local/bin
-mv ao3-nook-*-x86_64-unknown-linux-gnu/ao3-nook ~/.local/bin/
-```
-
-Make sure `~/.local/bin` is on your `PATH`.
+1. Unzip `ao3-nook-<version>-x86_64-pc-windows-msvc.zip`.
+2. Double-click `ao3-nook.exe`.
+3. If SmartScreen stops it, choose **More info**, then **Run anyway**.
 
 ### macOS (Apple Silicon)
 
 ```bash
 tar -xzf ao3-nook-*-aarch64-apple-darwin.tar.gz
 cd ao3-nook-*-aarch64-apple-darwin
-xattr -d com.apple.quarantine ao3-nook
-sudo mkdir -p /usr/local/bin
-sudo mv ao3-nook /usr/local/bin/
+xattr -d com.apple.quarantine ao3-nook    # allow an unsigned binary
+./ao3-nook
 ```
 
-The `xattr` line lets macOS run a binary that is not signed.
+### Linux (x86_64)
 
-### Windows (x86_64)
-
-Unzip `ao3-nook-<version>-x86_64-pc-windows-msvc.zip` and run `ao3-nook.exe` from PowerShell in that folder. If SmartScreen stops it, choose **More info**, then **Run anyway**. Add the folder to your `PATH` to run it from anywhere.
+```bash
+tar -xzf ao3-nook-*-x86_64-unknown-linux-gnu.tar.gz
+cd ao3-nook-*-x86_64-unknown-linux-gnu
+./ao3-nook
+```
 
 ### Other platforms
 
-Intel Macs, Linux on ARM, and others can build from source with Rust and a C compiler:
+Build from source with Rust and a C compiler:
 
 ```bash
 cargo install --git https://github.com/mossnest/ao3-nook
@@ -55,21 +52,17 @@ cargo install --git https://github.com/mossnest/ao3-nook
 
 ## Use
 
-```bash
-ao3-nook add ~/Downloads/AO3    # list a folder of downloaded works
-ao3-nook index                  # read the folders and update the database
-ao3-nook serve                  # open http://127.0.0.1:7600
-```
-
-Run `index` again after downloading more. Manage in the header does the same from the browser. To try it first, add the `demo` folder: six public-domain stories in AO3's download format.
+1. Open http://127.0.0.1:7600.
+2. In **Manage**, add the full path of your downloads folder, then click **Index**. Index again after downloading more. To try it first, add the `demo` folder from the archive.
+3. (Optional) Run `ao3-nook --help` for the command-line options.
 
 ## Files
 
-`ao3-nook stat` shows where the config and the database are. The database can be rebuilt with `reset` and `index`, so only `config.toml` is worth a backup. See [docs/storage.md](docs/storage.md) for details.
+`ao3-nook stat` shows where the config and the database are. Details are in [docs/storage.md](docs/storage.md).
 
 ## Alternatives
 
-ao3-nook is aimed at AO3 fanfiction. These tools may fit better for other needs or workflows.
+ao3-nook is aimed at AO3 fanfiction. These tools may fit other needs better.
 
 | User scenario | Recommended solution |
 |---|---|

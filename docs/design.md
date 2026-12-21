@@ -71,12 +71,12 @@ The web UI is server-rendered HTML, CSS, and one small script. No frontend frame
 ## Commands
 
 ```text
-ao3-nook [-v|--verbose] <command>
+ao3-nook [-v|--verbose] [command]
 
 add <DIR>...      add folders to config.toml (skips ones already listed)
 remove <DIR>...   remove folders from config.toml; their works leave at the next index
 index             read the listed folders and update the database
-serve [--port PORT]    start the web UI on 127.0.0.1 (default port 7600)
+serve [--port PORT]    start the web UI on 127.0.0.1 (default port 7600); also runs with no command
 stat              show the config, the paths, the listed folders, and what is stored (creates nothing)
 reset             delete the database
 ```

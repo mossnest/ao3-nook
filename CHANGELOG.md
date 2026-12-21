@@ -11,6 +11,7 @@
 ### Changed
 
 - `info` is now `stat`, and Manage's Info section is Stat.
+- `ao3-nook` with no command runs `serve`, so a double-click starts it.
 
 ## [0.6.0] - 2026-12-10
 

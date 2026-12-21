@@ -25,7 +25,7 @@ struct Cli {
     verbose: bool,
 
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -47,7 +47,7 @@ enum Command {
     /// Delete the database (not the config or your HTML files).
     /// Stop `serve` first. Run `index` afterwards.
     Reset,
-    /// Start the web UI on 127.0.0.1
+    /// Start the web UI on 127.0.0.1 (the default with no command)
     Serve {
         /// Port to listen on (default: config, else 7600)
         #[arg(long)]
@@ -73,7 +73,7 @@ fn main() -> Result<()> {
         .init();
 
     let config_path = paths::config_path()?;
-    match cli.command {
+    match cli.command.unwrap_or(Command::Serve { port: None }) {
         Command::Add { dirs } => {
             let mut config = Config::load(&config_path)?;
             for dir in &dirs {
