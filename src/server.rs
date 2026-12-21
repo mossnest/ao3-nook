@@ -245,6 +245,7 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
         .route("/manage/add", axum::routing::post(manage_add))
         .route("/manage/remove", axum::routing::post(manage_remove))
         .route("/manage/index", axum::routing::post(manage_index))
+        .route("/manage/port", axum::routing::post(manage_port))
         .layer(middleware::from_fn(local_only));
     router
         .merge(local)
@@ -401,7 +402,6 @@ async fn manage_page(
         .map(|host| format!("http://{host}"))
         .unwrap_or_else(|| format!("http://{}:{}", config::HOST, config.port));
     let facts = vec![
-        ("Version".to_string(), env!("CARGO_PKG_VERSION").to_string()),
         (
             "Config".to_string(),
             state.config_path.display().to_string(),
@@ -417,7 +417,7 @@ async fn manage_page(
     let indexing = state.indexing.load(Ordering::Acquire);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        pages::manage(&folders, &facts, notice.as_deref(), indexing),
+        pages::manage(&folders, &facts, notice.as_deref(), indexing, config.port),
     )
         .into_response())
 }
@@ -463,6 +463,43 @@ async fn manage_remove(
         flash(&state, "Removed. Index to take its works out of the shelf.");
     } else {
         flash(&state, "That folder is not listed.");
+    }
+    Ok(redirect_manage())
+}
+
+#[derive(Deserialize)]
+struct PortForm {
+    port: String,
+}
+
+async fn manage_port(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<PortForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let Some(port) = form
+        .port
+        .trim()
+        .parse::<u16>()
+        .ok()
+        .filter(|port| *port > 0)
+    else {
+        flash(&state, "Use a port from 1 to 65535.");
+        return Ok(redirect_manage());
+    };
+    let mut config = Config::load(&state.config_path)?;
+    if config.port == port {
+        flash(&state, format!("Port is {port}."));
+    } else {
+        config.port = port;
+        config.save(&state.config_path)?;
+        flash(
+            &state,
+            format!("Port saved. Restart the server to use {port}."),
+        );
     }
     Ok(redirect_manage())
 }
@@ -1175,6 +1212,49 @@ mod tests {
             .to_string();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         (status, location, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn manage_shows_about_and_saves_a_port() {
+        let shelf = shelf();
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains(env!("CARGO_PKG_REPOSITORY")), "{html}");
+        assert!(html.contains(r#"value="7600""#), "{html}");
+
+        let (status, location, _) = manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/port",
+            "port=9000",
+            Some("http://127.0.0.1:7600"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        assert_eq!(
+            (status, location.as_str()),
+            (StatusCode::SEE_OTHER, "/manage")
+        );
+        let config_path = shelf.dir.path().join("config.toml");
+        assert_eq!(Config::load(&config_path).unwrap().port, 9000);
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains("Restart the server to use 9000"), "{html}");
+        assert!(html.contains(r#"value="9000""#), "{html}");
+
+        manage_call(
+            &shelf.app,
+            "POST",
+            "/manage/port",
+            "port=0",
+            Some("http://127.0.0.1:7600"),
+            [127, 0, 0, 1],
+        )
+        .await;
+        assert_eq!(Config::load(&config_path).unwrap().port, 9000);
+        let (_, _, html) =
+            manage_call(&shelf.app, "GET", "/manage", "", None, [127, 0, 0, 1]).await;
+        assert!(html.contains("1 to 65535"), "{html}");
     }
 
     #[tokio::test]

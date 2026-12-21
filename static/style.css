@@ -313,6 +313,8 @@ dl.work-tags dd { margin: 0; }
 .folders form { margin-left: auto; }
 .manage .add { display: flex; gap: 0.5rem; }
 .manage .add input { flex: 1; }
+.manage .port { display: flex; gap: 0.5rem; align-items: center; }
+.manage .port input { width: 6rem; }
 .manage .facts { display: grid; grid-template-columns: 8rem 1fr; gap: 0.25rem 0.75rem; margin: 0; }
 .manage .facts dt { color: var(--muted); }
 .manage .facts dd { margin: 0; word-break: break-all; }

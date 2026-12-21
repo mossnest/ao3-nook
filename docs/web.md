@@ -34,9 +34,10 @@ GET  /static/style.css  settings.js
 
 ## Manage
 
-`/manage` lists the library folders, adds and removes them, and runs `index`. It also shows the version, and the paths and counts from `info`.
+`/manage` lists the library folders, adds and removes them, and runs `index`. It also sets the port, shows the paths and counts from `stat`, and has an About section with the version, a link to the source, and the license.
 
 - The forms post and then redirect back. A path has to be absolute, and the folder has to exist.
+- Port saves to `config.toml`. It takes effect when the server restarts.
 - Removing a folder leaves its works on the shelf until the next index, and leaves the files where they are. With no folders, Index clears the shelf.
 - While an index runs, the button says Indexing…. If it fails, such as for a listed folder that is gone, the reason is shown and nothing changes. An empty shelf links here.
 - Clearing the database stays `ao3-nook reset`, after stopping the server.

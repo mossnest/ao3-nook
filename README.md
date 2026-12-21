@@ -2,18 +2,18 @@
 
 A tiny, personal, local-first shelf and reader for AO3 works you have downloaded as HTML.
 
-| Shelf | Reading |
-|---|---|
-| <a href="docs/images/shelf.png"><img src="docs/images/shelf.png" alt="The shelf"></a> | <a href="docs/images/work.png"><img src="docs/images/work.png" alt="A work page"></a> |
+![The shelf: a list of works with their tags](docs/images/shelf.png)
+
+![Reading a work](docs/images/work.png)
 
 ## Features
 
-- Your files stay where they are. ao3-nook reads the details and text inside each file into SQLite, which can be rebuilt at any time.
-- A chapter-by-chapter reader, with ← and → to turn chapters.
-- Browse by author, fandom, relationship, character, and tag. Search, filter by rating, and sort.
+- One small program, about 3 MB, with the web interface built in. Nothing else to install.
+- Your downloads stay where they are. The index can be rebuilt any time.
+- Read one chapter per page, with ← and → to turn pages.
+- Browse and search by author, fandom, relationship, character, and tag.
 - Themes, text width, and line spacing.
-- Runs on your own computer only. Add folders and index them from the browser.
-- EPUB support is planned.
+- Runs only on your computer.
 
 ## Install
 
@@ -65,7 +65,7 @@ Run `index` again after downloading more. Manage in the header does the same fro
 
 ## Files
 
-`ao3-nook info` shows where the config and the database are. The database can be rebuilt with `reset` and `index`, so only `config.toml` is worth a backup. See [docs/storage.md](docs/storage.md) for details.
+`ao3-nook stat` shows where the config and the database are. The database can be rebuilt with `reset` and `index`, so only `config.toml` is worth a backup. See [docs/storage.md](docs/storage.md) for details.
 
 ## Alternatives
 

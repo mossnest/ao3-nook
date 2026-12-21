@@ -43,7 +43,7 @@ enum Command {
     /// Read the listed folders and update the database
     Index,
     /// Show the config, the paths, the listed folders, and what is stored
-    Info,
+    Stat,
     /// Delete the database (not the config or your HTML files).
     /// Stop `serve` first. Run `index` afterwards.
     Reset,
@@ -102,11 +102,11 @@ fn main() -> Result<()> {
             indexer::index(&mut conn, &config.dirs)?;
             Ok(())
         }
-        Command::Info => {
+        Command::Stat => {
             let config = Config::load(&config_path)?;
             print!(
                 "{}",
-                maintenance::info(&config_path, &config, &paths::db_path()?)?
+                maintenance::stat(&config_path, &config, &paths::db_path()?)?
             );
             Ok(())
         }

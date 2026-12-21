@@ -6,6 +6,11 @@
 
 - A `demo` folder of public-domain stories to try the app with, also in the release archives.
 - Screenshots in the README, which now installs from Releases.
+- Manage sets the port, and its About section shows the version, the source, and the license.
+
+### Changed
+
+- `info` is now `stat`, and Manage's Info section is Stat.
 
 ## [0.6.0] - 2026-12-10
 

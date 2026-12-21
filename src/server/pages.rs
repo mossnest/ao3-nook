@@ -110,12 +110,14 @@ pub struct ListedFolder {
     pub missing: bool,
 }
 
-/// The library folders, an index button, and the paths and counts from `info`.
+/// The library folders, an index button, the port, the paths and counts from
+/// `stat`, and the version.
 pub fn manage(
     folders: &[ListedFolder],
     facts: &[(String, String)],
     notice: Option<&str>,
     indexing: bool,
+    port: u16,
 ) -> Markup {
     layout(
         "Manage",
@@ -159,7 +161,16 @@ pub fn manage(
                     }
                 }
                 section {
-                    h2 { "Info" }
+                    h2 { "Port" }
+                    form class="port" method="post" action="/manage/port" {
+                        input type="number" name="port" required min="1" max="65535"
+                            value=(port) inputmode="numeric" aria-label="Port";
+                        button type="submit" { "Save" }
+                    }
+                    p class="note" { "Restart to apply." }
+                }
+                section {
+                    h2 { "Stat" }
                     dl class="facts" {
                         @for (label, value) in facts {
                             dt { (label) }
@@ -170,6 +181,17 @@ pub fn manage(
                         "To clear the database, stop this server and run "
                         code { "ao3-nook reset" }
                         "."
+                    }
+                }
+                section {
+                    h2 { "About" }
+                    dl class="facts" {
+                        dt { "Version" }
+                        dd { (env!("CARGO_PKG_VERSION")) }
+                        dt { "Source" }
+                        dd { a href=(env!("CARGO_PKG_REPOSITORY")) { (env!("CARGO_PKG_REPOSITORY")) } }
+                        dt { "License" }
+                        dd { (env!("CARGO_PKG_LICENSE")) }
                     }
                 }
             }

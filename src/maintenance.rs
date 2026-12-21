@@ -1,4 +1,4 @@
-//! `info` shows what ao3-nook uses, and `reset` throws away the database, which
+//! `stat` shows what ao3-nook uses, and `reset` throws away the database, which
 //! `index` can rebuild. Neither touches the config or your HTML files.
 
 use std::fs;
@@ -49,7 +49,7 @@ pub(crate) fn database_summary(db_path: &Path) -> Result<String> {
 }
 
 /// The paths ao3-nook uses, the folders it reads, and what is stored. Creates nothing.
-pub fn info(config_path: &Path, config: &Config, db_path: &Path) -> Result<String> {
+pub fn stat(config_path: &Path, config: &Config, db_path: &Path) -> Result<String> {
     let config_note = if config_path.exists() {
         ""
     } else {
@@ -133,12 +133,12 @@ mod tests {
     }
 
     #[test]
-    fn info_says_what_exists_and_creates_nothing() {
+    fn stat_says_what_exists_and_creates_nothing() {
         let dir = tempdir().unwrap();
         let mut config = Config::default();
         config.dirs.push(dir.path().join("gone"));
 
-        let text = info(
+        let text = stat(
             &dir.path().join("config.toml"),
             &config,
             &dir.path().join("nook.sqlite"),
@@ -152,9 +152,9 @@ mod tests {
     }
 
     #[test]
-    fn info_without_folders_says_how_to_add_one() {
+    fn stat_without_folders_says_how_to_add_one() {
         let dir = tempdir().unwrap();
-        let text = info(
+        let text = stat(
             &dir.path().join("config.toml"),
             &Config::default(),
             &dir.path().join("nook.sqlite"),
@@ -164,22 +164,22 @@ mod tests {
     }
 
     #[test]
-    fn info_counts_what_is_stored() {
+    fn stat_counts_what_is_stored() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("nook.sqlite");
         drop(database::open(&db).unwrap());
-        let text = info(&dir.path().join("config.toml"), &Config::default(), &db).unwrap();
+        let text = stat(&dir.path().join("config.toml"), &Config::default(), &db).unwrap();
         assert!(text.contains("0 works"), "{text}");
     }
 
     #[test]
-    fn info_reports_an_unusable_database_instead_of_failing() {
+    fn stat_reports_an_unusable_database_instead_of_failing() {
         let dir = tempdir().unwrap();
         let db = dir.path().join("nook.sqlite");
         let conn = database::open(&db).unwrap();
         conn.pragma_update(None, "user_version", 99).unwrap();
         drop(conn);
-        let text = info(&dir.path().join("config.toml"), &Config::default(), &db).unwrap();
+        let text = stat(&dir.path().join("config.toml"), &Config::default(), &db).unwrap();
         assert!(text.contains("unusable"), "{text}");
         assert!(text.contains("ao3-nook reset"), "{text}");
     }

@@ -77,13 +77,13 @@ add <DIR>...      add folders to config.toml (skips ones already listed)
 remove <DIR>...   remove folders from config.toml; their works leave at the next index
 index             read the listed folders and update the database
 serve [--port PORT]    start the web UI on 127.0.0.1 (default port 7600)
-info              show the config, the paths, the listed folders, and what is stored (creates nothing)
+stat              show the config, the paths, the listed folders, and what is stored (creates nothing)
 reset             delete the database
 ```
 
 - `-v` turns on `debug` logging (default `info`). Each web request is logged at `debug` only.
 - `add` and `remove` only edit the config. `index` takes no paths.
-- `info` shows a missing config or database as "not created yet", a listed folder that is gone as "(missing)", and a database it cannot use as "unusable". It creates nothing.
+- `stat` shows a missing config or database as "not created yet", a listed folder that is gone as "(missing)", and a database it cannot use as "unusable". It creates nothing.
 - `reset` never touches the config or your files. Stop `serve` first. It does not open the database, so it works when the schema version is wrong.
 
 ```bash
