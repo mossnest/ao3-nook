@@ -18,7 +18,7 @@ use tracing_subscriber::prelude::*;
 
 use config::Config;
 
-/// A tiny, personal nook for your downloaded AO3 works.
+/// A small, fast, local-first reader and library for your downloaded AO3 works.
 #[derive(Parser)]
 #[command(version)]
 struct Cli {

@@ -1,6 +1,6 @@
 # ao3-nook — Design
 
-> A tiny, personal nook for your downloaded AO3 works.
+> A small, fast, local-first reader and library for your downloaded AO3 works.
 >
 > Your files stay where they are. ao3-nook keeps an index, and the text you read from it.
 
