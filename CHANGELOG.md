@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A work that is not in English is no longer marked as English, so the browser's translator offers to translate it.
+
 ## [0.7.0] - 2026-12-22
 
 ### Added

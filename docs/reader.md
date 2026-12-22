@@ -16,6 +16,8 @@ Top to bottom:
 6. The work's End Notes, on the last chapter only.
 7. For a work with two or more chapters: Previous and Next.
 
+The page is marked as English (`lang="en"`) only for a work in English. AO3 marks every download as English, so for any other work the page has no language, and the browser detects it from the text. Its translator then offers to translate the work.
+
 Reading is one chapter per page, as on AO3. An "Entire work" option is planned and is not part of this version.
 
 ### Chapter links
@@ -50,3 +52,4 @@ A panel in the header, opened with `Aa`. The choices are saved in the browser (`
 4. The chapter list opens and closes with the script off, and each link goes to its chapter.
 5. The first chapter has no Previous, the last has no Next, and a one-chapter work has no links.
 6. The Index button on Manage is disabled and says Indexing… until the page comes back.
+7. A work that is not in English: the browser's translator (Firefox and Chrome) offers to translate it from its language.

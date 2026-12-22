@@ -26,9 +26,14 @@ const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
 ];
 
 fn layout(title: &str, content: Markup) -> Markup {
+    layout_in(Some("en"), title, content)
+}
+
+/// A page in `lang`. Without one, the browser detects the language from the text.
+fn layout_in(lang: Option<&str>, title: &str, content: Markup) -> Markup {
     html! {
         (DOCTYPE)
-        html lang="en" {
+        html lang=[lang] {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1";
@@ -317,8 +322,11 @@ pub fn work(
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
+    // AO3 marks every download as English, so only its "Language" name tells.
+    let lang = (work.language.as_deref() == Some("English")).then_some("en");
 
-    layout(
+    layout_in(
+        lang,
         &work.title,
         html! {
             article class="reader" {

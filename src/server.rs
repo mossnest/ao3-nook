@@ -997,6 +997,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_work_page_is_in_the_language_of_the_work() {
+        let shelf = shelf();
+        let (_, _, english) = get(&shelf.app, "/works/2").await;
+        assert!(english.contains(r#"<html lang="en">"#), "{english}");
+
+        let dir = tempdir().unwrap();
+        let library = dir.path().join("library");
+        fs::create_dir(&library).unwrap();
+        let other = BASIC.replace("<dd>English</dd>", "<dd>Example Language</dd>");
+        fs::write(library.join("basic.html"), other).unwrap();
+        let db_path = dir.path().join("nook.sqlite");
+        let mut conn = database::open(&db_path).unwrap();
+        indexer::index(&mut conn, std::slice::from_ref(&library)).unwrap();
+        let app = router(conn, dir.path().join("config.toml"), db_path);
+
+        let (_, _, page) = get(&app, "/works/1").await;
+        assert!(page.contains("<html>"), "{page}");
+        let (_, _, shelf_page) = get(&app, "/").await;
+        assert!(shelf_page.contains(r#"<html lang="en">"#), "{shelf_page}");
+    }
+
+    #[tokio::test]
     async fn raw_is_the_original_file() {
         let shelf = shelf();
         let (status, headers, body) = get(&shelf.app, "/raw/2").await;
