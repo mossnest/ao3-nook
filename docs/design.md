@@ -8,15 +8,15 @@ This is the entry point. The other documents go deeper:
 
 | Document | Covers |
 | --- | --- |
-| [library.md](library.md) | Which files are read, what is taken from them, and how a work becomes chapters |
+| [files.md](files.md) | Which files are read, what is taken from them, and how a work becomes chapters |
 | [storage.md](storage.md) | Files and paths, the database, and indexing |
-| [web.md](web.md) | Routes, the shelf, Manage, and safety |
+| [web.md](web.md) | Routes, the library, Manage, and safety |
 | [reader.md](reader.md) | The reader, the Appearance settings, and the manual checks for the script |
 | [decisions.md](decisions.md) | Why the main choices were made |
 
 ## What it is
 
-A local shelf for the AO3 works you already downloaded. It reads the details and the text inside each file, stores them in SQLite, and serves a small web page on your own computer where you can search, browse, pick a random work, and read it chapter by chapter.
+A local library for the AO3 works you already downloaded. It reads the details and the text inside each file, stores them in SQLite, and serves a small web page on your own computer where you can search, browse, pick a random work, and read it chapter by chapter.
 
 One program, one binary, for Linux, Windows, and macOS. You start it from a terminal and use it in your browser. It is made for AO3 and keeps its kinds of metadata apart (fandoms, relationships, characters, tags, categories, rating, warnings). Input is AO3's HTML or EPUB download.
 
@@ -31,7 +31,7 @@ If not, skip it.
 - **Your files are the truth.** They are only read, never changed.
 - **The database is a cache.** It holds the index and the text of each chapter. Run `reset`, then `index`, and everything is back.
 - **Works offline.** No AO3, cloud, or network.
-- **Reading and finding are separate.** The work page is for reading. The shelf pages are for finding.
+- **Reading and finding are separate.** The work page is for reading. The library pages are for finding.
 - **This computer only.** The server listens on `127.0.0.1`, with no login. To use it from another computer, forward the port with SSH.
 - **Small first.** Do not build for formats or services we do not have.
 
@@ -39,7 +39,7 @@ If not, skip it.
 
 - **Work**: one AO3 work, from one file.
 - **Chapter**: one part of a work. A work with no chapters is one chapter.
-- **Shelf**: the list of works on `/`.
+- **Library**: the list of works on `/`.
 
 ## Overview
 
@@ -101,7 +101,7 @@ ao3-nook serve
 | Works, chapters, tags | `nook.sqlite` | no | deleted | changed files only |
 | Folder list, port, theme | `config.toml` | yes | untouched | read |
 
-After `reset` and `index`, the shelf looks the same. Work ids start again, so a bookmark to `/works/<id>` may point elsewhere or give a 404. "Added" order starts again too.
+After `reset` and `index`, the library looks the same. Work ids start again, so a bookmark to `/works/<id>` may point elsewhere or give a 404. "Added" order starts again too.
 
 ## Tests
 

@@ -1,4 +1,4 @@
-//! The local web server: the shelf pages, the reader, and the original files.
+//! The local web server: the library pages, the reader, and the original files.
 
 mod pages;
 
@@ -30,7 +30,7 @@ struct AppState {
     conn: Mutex<Connection>,
     config_path: PathBuf,
     db_path: PathBuf,
-    /// One index at a time. The shelf keeps its own connection.
+    /// One index at a time. The library keeps its own connection.
     indexing: AtomicBool,
     /// Shown once on the next visit to Manage or Themes, then forgotten.
     notice: Mutex<Option<String>>,
@@ -41,7 +41,7 @@ type Shared = Arc<AppState>;
 const STYLE_CSS: &str = include_str!("../static/style.css");
 const SETTINGS_JS: &str = include_str!("../static/settings.js");
 
-/// Works per shelf page.
+/// Works per library page.
 const PAGE_SIZE: i64 = 20;
 /// Authors, fandoms, and other tag names per list page.
 const LIST_PAGE_SIZE: i64 = 100;
@@ -110,7 +110,7 @@ fn query_params<T: Serialize>(query: &T) -> Vec<(String, String)> {
     serde_urlencoded::from_str(&encoded).expect("query parses")
 }
 
-/// The shelf's query string. Defaults are left out of links.
+/// The library's query string. Defaults are left out of links.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 struct WorkListQuery {
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -595,7 +595,7 @@ fn forbidden() -> Response {
         .into_response()
 }
 
-/// Manage shows the folders on this computer. A published shelf does not publish them.
+/// Manage shows the folders on this computer. A published library does not publish them.
 async fn local_only(request: Request, next: Next) -> Response {
     let loopback = request
         .extensions()
@@ -636,7 +636,7 @@ fn names_this_computer(headers: &HeaderMap) -> bool {
 }
 
 /// A web page can point its own name at this computer (DNS rebinding) and then
-/// read the shelf as if it were that site. Its requests still carry its name
+/// read the library as if it were that site. Its requests still carry its name
 /// in `Host`, so they are refused.
 async fn known_host(request: Request, next: Next) -> Response {
     if !names_this_computer(request.headers()) {

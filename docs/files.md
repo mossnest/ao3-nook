@@ -1,4 +1,4 @@
-# Library: what is read
+# Files: what is read
 
 How a downloaded file becomes a work and its chapters. See [storage.md](storage.md) for how `index` stores them.
 

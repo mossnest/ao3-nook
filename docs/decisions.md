@@ -55,7 +55,7 @@ OPDS and other catalog protocols are left out. They are for apps that fetch file
 
 ## EPUB is put back into the download's shape
 
-An AO3 EPUB is Calibre's cut of the same HTML. Its preface has typed tags, the same as the HTML, and its OPF a flat untyped list. So the spine's files are joined back into one document shaped like the download, and the one parser reads both. A second parser for EPUB would repeat every rule and drift. See [library.md](library.md#epub).
+An AO3 EPUB is Calibre's cut of the same HTML. Its preface has typed tags, the same as the HTML, and its OPF a flat untyped list. So the spine's files are joined back into one document shaped like the download, and the one parser reads both. A second parser for EPUB would repeat every rule and drift. See [files.md](files.md#epub).
 
 The cost is that it rests on Calibre keeping AO3's ids and a few classes. It was built on a single EPUB from AO3.
 
@@ -77,6 +77,6 @@ A theme is a fixed set of named colors and sizes, not CSS, as in terminal emulat
 
 The built-in themes cannot be changed, only duplicated, so an update can fix them without touching yours, and there is no "reset". A theme has no parent: a copy has every value, so it never changes under you. The reading values apply to the text of a work only, so the rest of the app keeps a size and font that fit its layout.
 
-## One search box on the shelf
+## One search box in the library
 
-`/?q=…` is the same page as the shelf, with the same filters. A separate search page would repeat the list, the filters, and the pager.
+`/?q=…` is the same page as the library, with the same filters. A separate search page would repeat the list, the filters, and the pager.

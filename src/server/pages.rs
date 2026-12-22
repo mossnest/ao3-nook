@@ -146,7 +146,7 @@ pub fn manage(
                 }
                 section {
                     h2 { "Folders" }
-                    p class="note" { "Index reads these folders. Removing one takes its works out of the shelf the next time you index. The files stay where they are." }
+                    p class="note" { "Index reads these folders. Removing one takes its works out of the library the next time you index. The files stay where they are." }
                     @if folders.is_empty() {
                         p class="note" { "No folders yet." }
                     } @else {
@@ -170,7 +170,7 @@ pub fn manage(
                 }
                 section {
                     h2 { "Index" }
-                    p class="note" { "Read the folders and update the shelf. With no folders, this clears the shelf." }
+                    p class="note" { "Read the folders and update the library. With no folders, this clears the library." }
                     form class="index" method="post" action="/manage/index" {
                         button type="submit" disabled[indexing] {
                             @if indexing { "Indexing…" } @else { "Index" }
@@ -412,7 +412,7 @@ fn number(
     }
 }
 
-/// The shelf: search, filters, and a page of works.
+/// The library: search, filters, and a page of works.
 pub fn home(
     look: &Look,
     works: &[WorkItem],

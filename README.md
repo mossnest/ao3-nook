@@ -1,23 +1,30 @@
 # ao3-nook
 
-A tiny, personal, local-first shelf and reader for AO3 works you have downloaded as HTML or EPUB.
-
-![The shelf: a list of works with their tags](docs/images/shelf.png)
-
-![Reading a work](docs/images/work.png)
+A small, fast, local-first reader and library for the AO3 works you have downloaded as HTML or EPUB.
 
 ## Features
 
-- A single small program (about a 3 MB download) with the web interface built in.
-- Runs locally. Nothing is uploaded, and no account is needed.
-- Your downloads stay where they are. The index can be rebuilt any time.
-- Read one chapter per page, with keyboard shortcuts to turn pages.
-- Browse and search by author, fandom, relationship, character, and tag.
-- Themes you can make your own: colors, and the font, size, width, and spacing of the text.
+- **small and simple**: one file of about 3 MB with the web interface built in. Nothing to install, no account, and no internet connection needed.
+- **made for AO3 downloads**: reads AO3's HTML and EPUB files with their tags, summaries, notes, and chapters.
+- **fast**: indexes 10,000 works in about 3 seconds. Indexing again reads only the files that changed.
+- **AO3-style browsing**: search, filter by rating, and browse by author, fandom, relationship, character, and tag. Each work shows AO3's rating, warning, category, and complete symbols.
+- **comfortable reading**: one chapter per page, with keyboard shortcuts to turn pages and a chapter list.
+- **customizable themes**: seven built-in themes, AO3's among them, and an editor with a live preview for colors, font, text size, width, and spacing. Themes can be copied and shared as text.
+- **private and local-first**: runs on your computer, and nothing is uploaded. Your downloads stay where they are, and the index can be rebuilt at any time.
+
+## Screenshots
+
+<p>
+  <img src="docs/images/library.png" width="32%" alt="The library: a list of works with their symbols and tags">
+  <img src="docs/images/work.png" width="32%" alt="Reading a work">
+  <img src="docs/images/themes.png" width="32%" alt="The theme editor with a live preview">
+</p>
+
+<sub>Library · Reader · Theme editor</sub>
 
 ## Download and run
 
-Download the archive for your system from [Releases](https://github.com/mossnest/ao3-nook/releases/latest), unpack it, and run `ao3-nook`. Keep it running while you read.
+Download the archive for your system from [Releases](https://github.com/mossnest/ao3-nook/releases/latest). Keep it running while you read.
 
 ### Windows (x86_64)
 
@@ -56,19 +63,18 @@ cargo install --git https://github.com/mossnest/ao3-nook
 2. In **Manage**, add the full path of your downloads folder, then click **Index**. Index again after downloading more. To try it first, add the `demo` folder from the archive.
 3. (Optional) Run `ao3-nook --help` for the command-line options.
 
-## Files
+## Compared with other tools
 
-`ao3-nook stat` shows where the config and the database are. Details are in [docs/storage.md](docs/storage.md).
+ao3-nook is for reading works you already downloaded from AO3, on a computer. Other tools may fit you better.
 
-## Alternatives
-
-ao3-nook is aimed at AO3 fanfiction. These tools may fit other needs better.
-
-| User scenario | Recommended solution |
-|---|---|
-| Fanfiction downloading and EPUB management | [FanFicFare + Calibre](https://github.com/JimmXinu/FanFicFare) |
-| Dedicated AO3 reader app | [CO3](https://github.com/tbvns/CO3), [Fanficly](https://github.com/yennster/fanficly) |
-| Local-first library for multiple web-fiction sources | [BookStash](https://github.com/eirthae/bookstash) |
+| Tool | Platform | Good for |
+|---|---|---|
+| **ao3-nook** | Windows, macOS, Linux | A reader and library, in your browser, for AO3 works you already downloaded |
+| [KOReader](https://koreader.rocks) + [AO3Downloader](https://github.com/IntrovertedMage/AO3Downloader.koplugin) | Kindle, Kobo, other e-readers, Android | Browsing, downloading, and reading AO3 on an e-reader |
+| [FanFicFare](https://github.com/JimmXinu/FanFicFare) + [Calibre](https://calibre-ebook.com) | Windows, macOS, Linux | Downloading from many fanfiction sites and managing the EPUBs |
+| [CO3](https://github.com/tbvns/CO3) | Android | An AO3 reader app |
+| [Fanficly](https://github.com/yennster/fanficly) | iPhone, iPad, Mac, Windows | An AO3 reader app |
+| [BookStash](https://github.com/eirthae/bookstash) | Android | An offline library for AO3 and other web fiction |
 
 ## Design
 

@@ -266,7 +266,7 @@ pub fn delete_unused_tags(conn: &Connection) -> Result<()> {
 #[serde(rename_all = "lowercase")]
 pub enum WorkSort {
     Title,
-    /// Most recently added to the shelf.
+    /// Most recently added to the library.
     Recent,
     /// Last updated on AO3 (the publish date if it was never updated).
     #[default]

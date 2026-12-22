@@ -61,12 +61,12 @@ To share a theme or keep it, "Copy as TOML" in the editor shows the saved theme 
 
 ## Checking the script by hand
 
-`cargo test` does not run the script. Before a release, open a work with several chapters and the shelf with more than one page.
+`cargo test` does not run the script. Before a release, open a work with several chapters and the library with more than one page.
 
-1. Each theme changes the page, including the header and the shelf, and the panel marks it. Another page and a reload keep it. The theme does not flash on load. With the script off, picking a theme comes back to the same page in that theme.
+1. Each theme changes the page, including the header and the library, and the panel marks it. Another page and a reload keep it. The theme does not flash on load. With the script off, picking a theme comes back to the same page in that theme.
 2. In the theme editor, each field changes the preview as you type, and a saved theme looks the same on a work. Clicking in "Copy as TOML" selects it all.
-3. `/` focuses Search on the shelf, tag lists, and tag pages. It does nothing while a field has the focus.
-4. ← and → turn the pager on the shelf, and the chapters on a work.
+3. `/` focuses Search in the library, tag lists, and tag pages. It does nothing while a field has the focus.
+4. ← and → turn the pager in the library, and the chapters on a work.
 5. The chapter list opens and closes with the script off, and each link goes to its chapter.
 6. The first chapter has no Previous, the last has no Next, and a one-chapter work has no links.
 7. The Index button on Manage is disabled and says Indexing… until the page comes back.

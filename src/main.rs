@@ -37,7 +37,7 @@ enum Command {
         #[arg(required = true)]
         dirs: Vec<PathBuf>,
     },
-    /// Remove folders from the list. Their works leave the shelf at the next `index`
+    /// Remove folders from the list. Their works leave the library at the next `index`
     Remove {
         #[arg(required = true)]
         dirs: Vec<PathBuf>,
