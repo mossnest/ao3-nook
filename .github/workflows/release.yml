@@ -62,8 +62,33 @@ jobs:
             echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/${{ env.ASSET }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Notes from CHANGELOG.md
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '
+            /^## / { found = index($0, "[" v "]") > 0; next }
+            found
+          ' CHANGELOG.md > notes.md
+          grep -q . notes.md
+
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/${{ env.ASSET }}
+          files: dist/*
+          body_path: notes.md
           generate_release_notes: true
           fail_on_unmatched_files: true
