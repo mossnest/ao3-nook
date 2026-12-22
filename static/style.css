@@ -1,5 +1,7 @@
-/* The colors, --width, and --spacing come from the theme in use, in /theme.css
-   (see src/theme.rs). There is no text size: use the zoom of the browser. */
+/* The colors and the reading text's settings come from the theme in use, in
+   /theme.css (see src/theme.rs). The colors are for every page. The text
+   settings are only for the text of a work (.reader-content), and the width
+   only for the work page. */
 
 /* ---- Page ---- */
 
@@ -9,17 +11,18 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  font: 1rem/var(--spacing) system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 a { color: var(--accent); }
 a:hover { text-decoration-thickness: 2px; }
 
 main {
-  max-width: calc(var(--width) + 2rem);
+  max-width: calc(52.5rem + 2rem);
   margin: 0 auto;
   padding: 1.5rem 1rem 4rem;
 }
+main:has(.reader) { max-width: calc(var(--width) + 2rem); }
 
 h1 { font-size: 1.6rem; line-height: 1.25; margin: 0.5rem 0 1rem; }
 h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
@@ -86,10 +89,18 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
 .themes button:hover { border-color: var(--border); }
 .themes button[aria-pressed="true"] { border-color: var(--accent); }
 .swatch {
+  flex: none;
   width: 1.2rem;
   height: 1.2rem;
   border: 1px solid var(--border);
   border-radius: 50%;
+}
+.appearance .edit-themes {
+  display: block;
+  margin-top: 0.25rem;
+  padding: 0.35rem 0.7rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.9rem;
 }
 
 /* ---- Forms and buttons ---- */
@@ -98,7 +109,7 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
 .jump input, .jump button,
 input[type="search"], input[type="text"], input[type="number"], select, button, .button {
   font: inherit;
-  line-height: 1.4; /* Not the Spacing setting, which would make the controls taller. */
+  line-height: 1.4; /* A little less than the text, so controls stay compact. */
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -177,10 +188,16 @@ dl.work-tags {
 dl.work-tags dt { color: var(--muted); }
 dl.work-tags dd { margin: 0; }
 
-.reader-content { overflow-wrap: anywhere; }
-.reader-content p { margin: 0 0 1em; }
+.reader-content {
+  overflow-wrap: anywhere;
+  font-family: var(--font);
+  font-size: var(--text-size);
+  line-height: var(--line-height);
+  text-align: var(--align);
+}
+.reader-content p { margin: 0 0 var(--paragraph-spacing); text-indent: var(--indent); }
 .reader-content h2, .reader-content h3 { line-height: 1.3; }
-.reader-content h2.heading { text-align: center; margin-top: 2.5rem; }
+.reader-content h2.heading { font-size: 1.15em; text-align: center; margin-top: 2.5rem; }
 .reader-content img, .reader-content video { max-width: 100%; height: auto; }
 .reader-content hr { border: 0; border-top: 1px solid var(--border); margin: 2rem 0; }
 .reader-content blockquote { margin: 1em 0; padding-left: 1em; border-left: 3px solid var(--border); }
@@ -214,7 +231,7 @@ dl.work-tags dd { margin: 0; }
 .manage h2 { font-size: 1.05rem; margin: 0 0 0.4rem; }
 .manage .note, .muted { color: var(--muted); }
 .manage .note { margin: 0.25rem 0 0.75rem; }
-.manage .notice {
+.manage .notice, .themes-page .notice {
   margin: 0 0 1rem;
   padding: 0.5rem 0.75rem;
   background: var(--surface);
@@ -238,6 +255,64 @@ dl.work-tags dd { margin: 0; }
 .manage .facts { display: grid; grid-template-columns: 8rem 1fr; gap: 0.25rem 0.75rem; margin: 0; }
 .manage .facts dt { color: var(--muted); }
 .manage .facts dd { margin: 0; word-break: break-all; }
+
+/* ---- Themes ---- */
+
+.themes-page .note { color: var(--muted); }
+.theme-list { list-style: none; padding: 0; margin: 0 0 1rem; }
+.theme-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.theme-list .name { flex: 1; }
+.theme-list button, .theme-list .button { font-size: 0.85rem; padding: 0.2rem 0.6rem; }
+
+.editor { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.editor h2 { grid-column: 1 / -1; margin: 1rem 0 0; }
+.theme-form fieldset { border: 1px solid var(--border); border-radius: 0.4rem; margin: 0.75rem 0; }
+.theme-form .field { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0.4rem 0; }
+.theme-form .field input[type="text"] { flex: 1; min-width: 0; max-width: 14rem; }
+.theme-form .field input[type="number"] { width: 6rem; }
+.theme-form .colors { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
+.theme-form .colors .field { justify-content: flex-start; }
+.theme-form input[type="color"] { width: 2.2rem; height: 1.6rem; padding: 0; border: 1px solid var(--border); background: none; }
+.theme-form .note { margin: 0 0 0.5rem; font-size: 0.85rem; }
+.theme-form .actions { display: flex; gap: 1rem; align-items: center; }
+
+/* The preview takes the edited theme's variables from its own style attribute. */
+.preview {
+  position: sticky;
+  top: 1rem;
+  margin-top: 0.75rem;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  overflow: hidden;
+}
+.preview-bar {
+  display: flex;
+  gap: 1rem;
+  padding: 0.4rem 0.75rem;
+  font-size: 0.85rem;
+  background: var(--header-bg);
+  color: var(--header-muted);
+  border-bottom: 1px solid var(--header-border);
+}
+.preview-brand { font-weight: 700; color: var(--header-text); }
+.preview-page { padding: 0.5rem 1rem 0.25rem; }
+.preview-page .muted { font-size: 0.85rem; }
+.preview-page a { color: var(--accent); }
+.preview .reader-content h2.heading { margin-top: 0.5rem; }
+
+@media (max-width: 48rem) {
+  .editor { grid-template-columns: 1fr; }
+  .preview { position: static; }
+}
 
 @media (max-width: 40rem) {
   .work-header h1 { font-size: 1.6rem; }

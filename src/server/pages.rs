@@ -5,7 +5,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 use super::{SECTIONS, Section, TagListQuery, WorkListQuery};
 use crate::database::{Dir, RatingFilter, TagCount, TagRef, Work, WorkItem, WorkSort};
 use crate::parser::TagKind;
-use crate::theme;
+use crate::theme::{self, Theme};
 
 /// The tag lists shown above a work, in order.
 const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
@@ -18,13 +18,19 @@ const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
     ("Additional Tags", TagKind::Additional),
 ];
 
-/// `theme` is the theme in use, marked in the Appearance panel.
-fn layout(theme: Option<&str>, title: &str, content: Markup) -> Markup {
-    layout_in(Some("en"), theme, title, content)
+/// The themes to pick from in the Appearance panel, and the name of the one in use.
+pub struct Look<'a> {
+    pub themes: Vec<&'a Theme>,
+    pub current: &'a str,
+}
+
+/// `look` is `None` on a page shown before the config is read.
+fn layout(look: Option<&Look>, title: &str, content: Markup) -> Markup {
+    layout_in(Some("en"), look, title, content)
 }
 
 /// A page in `lang`. Without one, the browser detects the language from the text.
-fn layout_in(lang: Option<&str>, theme: Option<&str>, title: &str, content: Markup) -> Markup {
+fn layout_in(lang: Option<&str>, look: Option<&Look>, title: &str, content: Markup) -> Markup {
     html! {
         (DOCTYPE)
         html lang=[lang] {
@@ -46,7 +52,7 @@ fn layout_in(lang: Option<&str>, theme: Option<&str>, title: &str, content: Mark
                         a href="/random" { "Random" }
                         a href="/manage" { "Manage" }
                     }
-                    (appearance(theme))
+                    (appearance(look))
                 }
                 main { (content) }
             }
@@ -55,24 +61,43 @@ fn layout_in(lang: Option<&str>, theme: Option<&str>, title: &str, content: Mark
 }
 
 /// Picking a theme saves it for every page. The script switches without a reload.
-fn appearance(current: Option<&str>) -> Markup {
+fn appearance(look: Option<&Look>) -> Markup {
+    let built_in = Look {
+        themes: theme::BUILT_IN.iter().collect(),
+        current: "",
+    };
+    let look = look.unwrap_or(&built_in);
     html! {
         details class="appearance" {
             summary title="Appearance" { "Aa" }
-            form class="panel themes" method="post" action="/theme" {
-                @for theme in &theme::BUILT_IN {
-                    @let colors = &theme.colors;
-                    button type="submit" name="name" value=(theme.name)
-                        aria-pressed=(if current == Some(theme.name) { "true" } else { "false" }) {
-                        span class="swatch" style={
-                            "background: linear-gradient(135deg, " (colors.bg) " 50%, "
-                            (colors.accent) " 50%)"
-                        } {}
-                        (theme.name)
-                    }
+            div class="panel" {
+                (theme_choices(look))
+                a class="edit-themes" href="/themes" { "Edit themes" }
+            }
+        }
+    }
+}
+
+/// A button per theme, each saving that theme as the one in use.
+fn theme_choices(look: &Look) -> Markup {
+    html! {
+        form class="themes" method="post" action="/theme" {
+            @for theme in &look.themes {
+                button type="submit" name="name" value=(theme.name)
+                    aria-pressed=(if theme.name == look.current { "true" } else { "false" }) {
+                    (swatch(theme))
+                    (theme.name)
                 }
             }
         }
+    }
+}
+
+fn swatch(theme: &Theme) -> Markup {
+    html! {
+        span class="swatch" style={
+            "background: linear-gradient(135deg, " (theme.bg) " 50%, " (theme.accent) " 50%)"
+        } {}
     }
 }
 
@@ -81,9 +106,9 @@ pub fn message(text: &str) -> Markup {
     layout(None, "Message", html! { p class="empty" { (text) } })
 }
 
-pub fn no_works(theme: &str) -> Markup {
+pub fn no_works(look: &Look) -> Markup {
     layout(
-        Some(theme),
+        Some(look),
         "Message",
         html! {
             p class="empty" {
@@ -103,7 +128,7 @@ pub struct ListedFolder {
 /// The library folders, an index button, the port, the paths and counts from
 /// `stat`, and the version.
 pub fn manage(
-    theme: &str,
+    look: &Look,
     folders: &[ListedFolder],
     facts: &[(String, String)],
     notice: Option<&str>,
@@ -111,7 +136,7 @@ pub fn manage(
     port: u16,
 ) -> Markup {
     layout(
-        Some(theme),
+        Some(look),
         "Manage",
         html! {
             div class="manage" {
@@ -191,9 +216,184 @@ pub fn manage(
     )
 }
 
+/// A theme in `config.toml` that is left out, and why.
+pub struct Unused<'a> {
+    pub name: &'a str,
+    pub reason: String,
+}
+
+/// Your theme being edited: its saved name, and the values in the form.
+pub struct Editing<'a> {
+    pub original: &'a str,
+    pub theme: &'a Theme,
+}
+
+fn edit_url(name: &str) -> String {
+    let query = serde_urlencoded::to_string([("edit", name)]).expect("query serializes");
+    format!("/themes?{query}#editor")
+}
+
+/// Every theme, to use or copy, and yours to edit, rename, or delete.
+pub fn themes(
+    look: &Look,
+    unused: &[Unused],
+    editing: Option<&Editing>,
+    notice: Option<&str>,
+) -> Markup {
+    layout(
+        Some(look),
+        "Themes",
+        html! {
+            div class="themes-page" {
+                h1 { "Themes" }
+                @if let Some(notice) = notice {
+                    p class="notice" { (notice) }
+                }
+                p class="note" {
+                    "Colors are for every page. The text settings are for the text of a work. "
+                    "Built-in themes can be copied. Your own are saved in "
+                    code { "config.toml" } "."
+                }
+                ul class="theme-list" {
+                    @for theme in &look.themes {
+                        @let built_in = theme::is_built_in(&theme.name);
+                        li {
+                            (swatch(theme))
+                            span class="name" { (theme.name) }
+                            @if theme.name == look.current {
+                                span class="muted" { "In use" }
+                            } @else {
+                                form method="post" action="/theme" {
+                                    button type="submit" name="name" value=(theme.name) { "Use" }
+                                }
+                            }
+                            form method="post" action="/themes/duplicate" {
+                                button type="submit" name="name" value=(theme.name) { "Duplicate" }
+                            }
+                            @if !built_in {
+                                a class="button" href=(edit_url(&theme.name)) { "Edit" }
+                                form method="post" action="/themes/delete" {
+                                    button type="submit" name="name" value=(theme.name) { "Delete" }
+                                }
+                            }
+                        }
+                    }
+                }
+                @for theme in unused {
+                    p class="note" {
+                        "Not used: " (theme.name) ". " (theme.reason)
+                        " Fix it in " code { "config.toml" } "."
+                    }
+                }
+                @if let Some(editing) = editing {
+                    (editor(editing))
+                }
+            }
+        },
+    )
+}
+
+fn editor(editing: &Editing) -> Markup {
+    let theme = editing.theme;
+    let action = format!(
+        "/themes/save?{}",
+        serde_urlencoded::to_string([("original", editing.original)]).expect("query serializes")
+    );
+    let preview_style: String = theme
+        .variables()
+        .iter()
+        .map(|(name, value)| format!("{name}: {value}; "))
+        .collect();
+    html! {
+        section id="editor" class="editor" {
+            h2 { "Edit " (editing.original) }
+            form class="theme-form" method="post" action=(action) {
+                label class="field" {
+                    span { "Name" }
+                    input type="text" name="name" value=(theme.name) required maxlength="40";
+                }
+                fieldset {
+                    legend { "Colors" }
+                    div class="colors" {
+                        @for (label, field, value) in theme.colors() {
+                            label class="field" {
+                                input type="color" name=(field) value=(value)
+                                    data-var={ "--" (field.replace('_', "-")) };
+                                span { (label) }
+                            }
+                        }
+                    }
+                }
+                fieldset {
+                    legend { "Text of a work" }
+                    (number("Text size (%)", "text_size", theme.text_size, &theme::TEXT_SIZE, "--text-size", "rem", 0.01))
+                    label class="field" {
+                        span { "Font" }
+                        input type="text" name="font" value=(theme.font) list="fonts" required
+                            maxlength="40" data-var="--font" data-fallback=(theme::FONTS[0].1);
+                        datalist id="fonts" {
+                            @for (name, stack) in theme::FONTS {
+                                option value=(name) data-stack=(stack) {}
+                            }
+                        }
+                    }
+                    p class="note" { "sans, serif, mono, or the name of a font on this computer." }
+                    (number("Width (rem)", "width", theme.width, &theme::WIDTH, "--width", "rem", 1.0))
+                    (number("Line height", "line_height", theme.line_height, &theme::LINE_HEIGHT, "--line-height", "", 1.0))
+                    (number("Paragraph spacing (em)", "paragraph_spacing", theme.paragraph_spacing, &theme::PARAGRAPH_SPACING, "--paragraph-spacing", "em", 1.0))
+                    (number("Indent (em)", "indent", theme.indent, &theme::INDENT, "--indent", "em", 1.0))
+                    label class="field" {
+                        span { "Justify" }
+                        input type="checkbox" name="justify" value="true" checked[theme.justify]
+                            data-var="--align";
+                    }
+                }
+                div class="actions" {
+                    button type="submit" { "Save" }
+                    a href="/themes" { "Cancel" }
+                }
+            }
+            div class="preview" style=(preview_style) aria-label="Preview" {
+                div class="preview-bar" {
+                    span class="preview-brand" { "AO3-Nook" }
+                    span { "Authors" }
+                    span { "Fandoms" }
+                }
+                div class="preview-page" {
+                    p class="muted" { "Published 2026-01-01 · 1,200 words · " a href="#editor" { "A link" } }
+                    div class="reader-content" {
+                        h2 class="heading" { "Chapter 1: An Example" }
+                        p { "The kettle had been singing for a while before anyone noticed. Outside, the rain kept on, steady and unhurried, the way it does when it has nowhere else to be." }
+                        p { "She set out two cups, then a third, out of habit. The third stayed empty, and that was fine. Some evenings are for remembering who used to sit there." }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A number field. The preview shows `value * scale` with `unit`.
+fn number(
+    label: &str,
+    name: &str,
+    value: f64,
+    range: &theme::Range,
+    var: &str,
+    unit: &str,
+    scale: f64,
+) -> Markup {
+    html! {
+        label class="field" {
+            span { (label) }
+            input type="number" name=(name) value=(value) min=(range.min) max=(range.max)
+                step=(range.step) required data-var=(var) data-unit=(unit) data-scale=(scale);
+        }
+    }
+}
+
 /// The shelf: search, filters, and a page of works.
 pub fn home(
-    theme: &str,
+    look: &Look,
     works: &[WorkItem],
     total: i64,
     query: &WorkListQuery,
@@ -201,7 +401,7 @@ pub fn home(
 ) -> Markup {
     let text = query.q.trim();
     layout(
-        Some(theme),
+        Some(look),
         "Home",
         html! {
             (work_filters("/", query))
@@ -225,7 +425,7 @@ pub fn home(
 }
 
 pub fn tag_index(
-    theme: &str,
+    look: &Look,
     section: Section,
     tags: &[TagCount],
     total: i64,
@@ -235,7 +435,7 @@ pub fn tag_index(
     let path = format!("/{}", section.plural);
     let text = query.q.trim();
     layout(
-        Some(theme),
+        Some(look),
         section.title,
         html! {
             h1 { (section.title) }
@@ -265,7 +465,7 @@ pub fn tag_index(
 }
 
 pub fn tag_works(
-    theme: &str,
+    look: &Look,
     section: Section,
     tag: &TagRef,
     works: &[WorkItem],
@@ -276,7 +476,7 @@ pub fn tag_works(
     let path = format!("/{}/{}", section.singular, tag.id);
     let heading = format!("{}: {}", section_label(&section), tag.name);
     layout(
-        Some(theme),
+        Some(look),
         &heading,
         html! {
             h1 { (heading) }
@@ -295,7 +495,7 @@ pub fn tag_works(
 /// The reader: chapter `position` (counted from 1) of the work. `titles` has every
 /// chapter's title. The notes and the chapter's `html` are put in as they are.
 pub fn work(
-    theme: &str,
+    look: &Look,
     work: &Work,
     tags: &[TagRef],
     titles: &[String],
@@ -326,7 +526,7 @@ pub fn work(
 
     layout_in(
         lang,
-        Some(theme),
+        Some(look),
         &work.title,
         html! {
             article class="reader" {

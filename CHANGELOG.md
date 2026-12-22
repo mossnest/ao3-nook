@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- A Themes page, from "Edit themes" in the Appearance panel: duplicate a theme, then edit its colors and the text of a work (size, font, width, line height, paragraph spacing, indent, and justify), with a live preview.
+
 ### Changed
 
-- The theme is saved in `config.toml`, so it is the same in every browser and after a change of port. The Appearance panel lists the themes by name. Width and Spacing are part of the theme for now.
+- The theme is saved in `config.toml`, so it is the same in every browser and after a change of port. The Appearance panel lists the themes by name. Width and Spacing are now set in a theme.
 
 ### Fixed
 

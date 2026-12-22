@@ -32,7 +32,7 @@ struct AppState {
     db_path: PathBuf,
     /// One index at a time. The shelf keeps its own connection.
     indexing: AtomicBool,
-    /// Shown once on the next visit to Manage, then forgotten.
+    /// Shown once on the next visit to Manage or Themes, then forgotten.
     notice: Mutex<Option<String>>,
 }
 
@@ -244,6 +244,10 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
     // Changes to the config are made from this computer.
     let local = Router::new()
         .route("/theme", axum::routing::post(choose_theme))
+        .route("/themes", get(themes_page))
+        .route("/themes/duplicate", axum::routing::post(duplicate_theme))
+        .route("/themes/save", axum::routing::post(save_theme))
+        .route("/themes/delete", axum::routing::post(delete_theme))
         .route("/manage", get(manage_page))
         .route("/manage/add", axum::routing::post(manage_add))
         .route("/manage/remove", axum::routing::post(manage_remove))
@@ -275,20 +279,28 @@ fn db(state: &Shared) -> MutexGuard<'_, Connection> {
     state.conn.lock().expect("database lock poisoned")
 }
 
-/// The theme in use. The config is read on each request, so a change made
-/// elsewhere shows on the next page.
-fn current_theme(state: &Shared) -> Result<&'static Theme> {
-    Ok(theme::find(&Config::load(&state.config_path)?.theme))
+/// The config is read on each request, so a change made elsewhere shows on the next page.
+fn config(state: &Shared) -> Result<Config> {
+    Config::load(&state.config_path)
+}
+
+/// The themes to pick from, and the one in use.
+fn look(config: &Config) -> pages::Look<'_> {
+    pages::Look {
+        themes: theme::all(&config.themes),
+        current: &theme::find(&config.themes, &config.theme).name,
+    }
 }
 
 /// Linked from every page, so the theme shows before the page is drawn.
 async fn theme_css(State(state): State<Shared>) -> Result<Response, AppError> {
+    let config = config(&state)?;
     Ok((
         [
             (header::CONTENT_TYPE, "text/css; charset=utf-8"),
             (header::CACHE_CONTROL, "no-cache"),
         ],
-        current_theme(&state)?.css(),
+        theme::find(&config.themes, &config.theme).css(),
     )
         .into_response())
 }
@@ -307,15 +319,200 @@ async fn choose_theme(
     if !posted_from_here(&headers) {
         return Ok(forbidden());
     }
-    if !theme::BUILT_IN.iter().any(|theme| theme.name == form.name) {
+    let mut config = config(&state)?;
+    if !theme::all(&config.themes)
+        .iter()
+        .any(|theme| theme.name == form.name)
+    {
         return Ok((StatusCode::BAD_REQUEST, pages::message("Unknown theme.")).into_response());
     }
-    let mut config = Config::load(&state.config_path)?;
     if config.theme != form.name {
         config.theme = form.name;
         config.save(&state.config_path)?;
     }
     Ok(Redirect::to(&page_before(&headers)).into_response())
+}
+
+#[derive(Deserialize)]
+struct EditQuery {
+    edit: Option<String>,
+}
+
+async fn themes_page(
+    State(state): State<Shared>,
+    Query(query): Query<EditQuery>,
+) -> Result<Response, AppError> {
+    let config = config(&state)?;
+    let editing = query
+        .edit
+        .as_deref()
+        .and_then(|name| own_theme(&config, name))
+        .map(|theme| pages::Editing {
+            original: &theme.name,
+            theme,
+        });
+    let notice = take_notice(&state);
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        themes_markup(&config, editing.as_ref(), notice.as_deref()),
+    )
+        .into_response())
+}
+
+fn themes_markup(
+    config: &Config,
+    editing: Option<&pages::Editing>,
+    notice: Option<&str>,
+) -> Markup {
+    let look = look(config);
+    let unused = config
+        .themes
+        .iter()
+        .filter(|theme| !look.themes.iter().any(|used| std::ptr::eq(*used, *theme)))
+        .map(|theme| pages::Unused {
+            name: &theme.name,
+            reason: theme
+                .check()
+                .err()
+                .unwrap_or_else(|| "Another theme has its name.".to_string()),
+        })
+        .collect::<Vec<_>>();
+    pages::themes(&look, &unused, editing, notice)
+}
+
+/// One of your themes that is in use, by name. Built-in themes cannot be changed.
+fn own_theme<'a>(config: &'a Config, name: &str) -> Option<&'a Theme> {
+    theme::all(&config.themes)
+        .into_iter()
+        .find(|theme| theme.name == name && !theme::is_built_in(name))
+}
+
+fn redirect_themes(edit: Option<&str>) -> Response {
+    match edit {
+        Some(name) => Redirect::to(&format!(
+            "/themes?{}",
+            serde_urlencoded::to_string([("edit", name)]).expect("query serializes")
+        ))
+        .into_response(),
+        None => Redirect::to("/themes").into_response(),
+    }
+}
+
+/// A copy named "<name> copy", or "<name> copy 2" and on if that is taken.
+async fn duplicate_theme(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<ThemeForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let mut config = config(&state)?;
+    let Some(source) = theme::all(&config.themes)
+        .into_iter()
+        .find(|theme| theme.name == form.name)
+        .cloned()
+    else {
+        flash(&state, "That theme is gone.");
+        return Ok(redirect_themes(None));
+    };
+    let taken = |name: &str| {
+        theme::is_built_in(name)
+            || config
+                .themes
+                .iter()
+                .any(|t| theme::same_name(&t.name, name))
+    };
+    // Room for " copy 99" within the longest name.
+    let base = format!(
+        "{} copy",
+        source.name.chars().take(32).collect::<String>().trim_end()
+    );
+    let name = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base} {n}")))
+        .find(|name| !taken(name))
+        .expect("some name is free");
+    config.themes.push(Theme {
+        name: name.clone(),
+        ..source
+    });
+    config.save(&state.config_path)?;
+    Ok(redirect_themes(Some(&name)))
+}
+
+#[derive(Deserialize)]
+struct SaveQuery {
+    original: String,
+}
+
+/// Saves your theme, renamed or not. A theme with a mistake comes back in the
+/// editor as it was typed, with what is wrong.
+async fn save_theme(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Query(query): Query<SaveQuery>,
+    Form(theme): Form<Theme>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let mut config = config(&state)?;
+    let Some(index) = config
+        .themes
+        .iter()
+        .position(|t| t.name == query.original && own_theme(&config, &t.name).is_some())
+    else {
+        flash(&state, "That theme is gone.");
+        return Ok(redirect_themes(None));
+    };
+    let problem = theme.check().err().or_else(|| {
+        let taken = theme::is_built_in(&theme.name)
+            || config
+                .themes
+                .iter()
+                .enumerate()
+                .any(|(i, t)| i != index && theme::same_name(&t.name, &theme.name));
+        taken.then(|| format!("{} is taken. Use another name.", theme.name))
+    });
+    if let Some(problem) = problem {
+        let editing = pages::Editing {
+            original: &query.original,
+            theme: &theme,
+        };
+        let page = themes_markup(&config, Some(&editing), Some(&problem));
+        return Ok((StatusCode::BAD_REQUEST, page).into_response());
+    }
+    if config.theme == query.original {
+        config.theme = theme.name.clone();
+    }
+    let name = theme.name.clone();
+    config.themes[index] = theme;
+    config.save(&state.config_path)?;
+    flash(&state, format!("Saved {name}."));
+    Ok(redirect_themes(Some(&name)))
+}
+
+async fn delete_theme(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<ThemeForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let mut config = config(&state)?;
+    let before = config.themes.len();
+    config.themes.retain(|theme| theme.name != form.name);
+    if config.themes.len() == before {
+        flash(&state, "That theme is gone.");
+    } else {
+        if config.theme == form.name {
+            config.theme = theme::BUILT_IN[0].name.clone();
+        }
+        config.save(&state.config_path)?;
+        flash(&state, format!("Deleted {}.", form.name));
+    }
+    Ok(redirect_themes(None))
 }
 
 /// The path of the page this request came from, if it was on this site.
@@ -435,6 +632,10 @@ fn flash(state: &Shared, text: impl Into<String>) {
     *state.notice.lock().expect("notice lock poisoned") = Some(text.into());
 }
 
+fn take_notice(state: &Shared) -> Option<String> {
+    state.notice.lock().expect("notice lock poisoned").take()
+}
+
 fn redirect_manage() -> Response {
     Redirect::to("/manage").into_response()
 }
@@ -474,12 +675,12 @@ async fn manage_page(
             crate::maintenance::database_summary(&state.db_path)?,
         ),
     ];
-    let notice = state.notice.lock().expect("notice lock poisoned").take();
+    let notice = take_notice(&state);
     let indexing = state.indexing.load(Ordering::Acquire);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
         pages::manage(
-            theme::find(&config.theme).name,
+            &look(&config),
             &folders,
             &facts,
             notice.as_deref(),
@@ -652,7 +853,7 @@ async fn home(
         )
     };
     Ok(pages::home(
-        current_theme(&state)?.name,
+        &look(&config(&state)?),
         &works,
         total,
         &query,
@@ -664,7 +865,7 @@ async fn random(State(state): State<Shared>) -> Result<Response, AppError> {
     let id = database::random_work_id(&db(&state))?;
     Ok(match id {
         Some(id) => Redirect::to(&format!("/works/{id}")).into_response(),
-        None => pages::no_works(current_theme(&state)?.name).into_response(),
+        None => pages::no_works(&look(&config(&state)?)).into_response(),
     })
 }
 
@@ -689,7 +890,7 @@ async fn tag_index(
         (total, tags)
     };
     Ok(pages::tag_index(
-        current_theme(&state)?.name,
+        &look(&config(&state)?),
         section,
         &tags,
         total,
@@ -717,8 +918,17 @@ async fn tag_works(
         let works = database::list_works(&conn, filter, query.sort, query.dir, PAGE_SIZE, offset)?;
         (tag, total, works)
     };
-    let theme = current_theme(&state)?.name;
-    Ok(pages::tag_works(theme, section, &tag, &works, total, &query, PAGE_SIZE).into_response())
+    let config = config(&state)?;
+    Ok(pages::tag_works(
+        &look(&config),
+        section,
+        &tag,
+        &works,
+        total,
+        &query,
+        PAGE_SIZE,
+    )
+    .into_response())
 }
 
 /// The reader: one chapter of a work, from the database. The original file is not opened.
@@ -735,8 +945,8 @@ async fn work(State(state): State<Shared>, id: i64, position: usize) -> Result<R
         let tags = database::work_tags(&conn, id)?;
         (work, html, titles, tags)
     };
-    let theme = current_theme(&state)?.name;
-    Ok(pages::work(theme, &work, &tags, &titles, position, &html).into_response())
+    let config = config(&state)?;
+    Ok(pages::work(&look(&config), &work, &tags, &titles, position, &html).into_response())
 }
 
 /// The original file: HTML in a sandbox so it cannot run scripts, an EPUB as a download.
@@ -1218,7 +1428,8 @@ mod tests {
         let (_, _, body) = get(&shelf.app, "/").await;
         assert!(!body.contains("Text size"), "{body}");
         assert!(body.contains(r#"href="/theme.css""#), "{body}");
-        for theme in &theme::BUILT_IN {
+        assert!(body.contains(r#"href="/themes""#), "{body}");
+        for theme in theme::BUILT_IN.iter() {
             let pressed = theme.name == "Paper";
             assert!(
                 body.contains(&format!(
@@ -1231,22 +1442,250 @@ mod tests {
         }
     }
 
-    async fn choose(app: &Router, name: &str, origin: &str, referer: &str) -> (StatusCode, String) {
-        let request = Request::post("/theme")
+    const HERE: &str = "http://127.0.0.1:7600";
+
+    /// Posts a form from this computer. Returns the status, the redirect, and the body.
+    async fn post_form(
+        app: &Router,
+        uri: &str,
+        body: &str,
+        origin: &str,
+        referer: &str,
+    ) -> (StatusCode, String, String) {
+        let request = Request::post(uri)
             .header(header::HOST, "127.0.0.1:7600")
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::ORIGIN, origin)
             .header(header::REFERER, referer)
             .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))))
-            .body(Body::from(format!("name={name}")))
+            .body(Body::from(body.to_string()))
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
         let location = response
             .headers()
             .get(header::LOCATION)
             .map_or("", |value| value.to_str().unwrap())
             .to_string();
-        (response.status(), location)
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, location, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    async fn choose(app: &Router, name: &str, origin: &str, referer: &str) -> (StatusCode, String) {
+        let body = serde_urlencoded::to_string([("name", name)]).unwrap();
+        let (status, location, _) = post_form(app, "/theme", &body, origin, referer).await;
+        (status, location)
+    }
+
+    /// Posts `form` to a `/themes/...` route, from the Themes page.
+    async fn themes_post(app: &Router, uri: &str, form: &str) -> (StatusCode, String, String) {
+        post_form(app, uri, form, HERE, &format!("{HERE}/themes")).await
+    }
+
+    /// Gets a page that only this computer may see.
+    async fn local_get(app: &Router, uri: &str) -> String {
+        let request = Request::get(uri)
+            .header(header::HOST, "127.0.0.1:7600")
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))))
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        String::from_utf8(body.to_vec()).unwrap()
+    }
+
+    fn name_form(name: &str) -> String {
+        serde_urlencoded::to_string([("name", name)]).unwrap()
+    }
+
+    fn saved_config(shelf: &Shelf) -> Config {
+        Config::load(&shelf.dir.path().join("config.toml")).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_built_in_theme_can_be_copied_but_not_edited() {
+        let shelf = shelf();
+        let page = local_get(&shelf.app, "/themes?edit=Night").await;
+        assert!(page.contains("Duplicate"), "{page}");
+        assert!(!page.contains(r#"id="editor""#), "{page}");
+        assert!(!page.contains("Delete"), "{page}");
+
+        let (status, location, _) =
+            themes_post(&shelf.app, "/themes/duplicate", &name_form("Night")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location, "/themes?edit=Night+copy");
+        let (_, location, _) =
+            themes_post(&shelf.app, "/themes/duplicate", &name_form("Night")).await;
+        assert_eq!(location, "/themes?edit=Night+copy+2");
+
+        let config = saved_config(&shelf);
+        let names: Vec<&str> = config.themes.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, ["Night copy", "Night copy 2"]);
+        assert_eq!(config.themes[0].bg, theme::BUILT_IN[4].bg);
+
+        let page = local_get(&shelf.app, "/themes?edit=Night+copy").await;
+        assert!(page.contains(r#"id="editor""#), "{page}");
+        assert!(page.contains(r#"value="Night copy""#), "{page}");
+        assert!(
+            page.contains(r#"action="/themes/save?original=Night+copy""#),
+            "{page}"
+        );
+        assert!(page.contains("--bg: #111316;"), "the preview: {page}");
+        let (_, _, home) = get(&shelf.app, "/").await;
+        assert!(
+            home.contains(r#"value="Night copy 2""#),
+            "the panel: {home}"
+        );
+    }
+
+    #[tokio::test]
+    async fn your_theme_is_saved_renamed_and_used() {
+        let shelf = shelf();
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("Sepia")).await;
+        choose(&shelf.app, "Sepia copy", HERE, HERE).await;
+
+        let edited = Theme {
+            name: "Mine".to_string(),
+            accent: "#123456".to_string(),
+            font: "serif".to_string(),
+            text_size: 120.0,
+            width: 40.0,
+            justify: true,
+            ..theme::BUILT_IN[2].clone()
+        };
+        let form = serde_urlencoded::to_string(&edited).unwrap();
+        let (status, location, _) =
+            themes_post(&shelf.app, "/themes/save?original=Sepia+copy", &form).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location, "/themes?edit=Mine");
+
+        let config = saved_config(&shelf);
+        assert_eq!(config.themes, [edited]);
+        assert_eq!(
+            config.theme, "Mine",
+            "the theme in use follows its new name"
+        );
+        let (_, _, css) = get(&shelf.app, "/theme.css").await;
+        for line in [
+            "--accent: #123456;",
+            "--text-size: 1.2rem;",
+            "--width: 40rem;",
+            "--align: justify;",
+            "--font: Georgia",
+        ] {
+            assert!(css.contains(line), "{line} in {css}");
+        }
+        let page = local_get(&shelf.app, "/themes").await;
+        assert!(page.contains("Saved Mine."), "{page}");
+    }
+
+    #[tokio::test]
+    async fn a_theme_with_a_mistake_comes_back_as_typed() {
+        let shelf = shelf();
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("Paper")).await;
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("White")).await;
+        let before = saved_config(&shelf);
+
+        for (theme, problem) in [
+            (
+                Theme {
+                    name: "Paper copy".to_string(),
+                    width: 500.0,
+                    ..Theme::default()
+                },
+                "Width goes from 30 to 90.",
+            ),
+            (
+                Theme {
+                    name: "night".to_string(),
+                    ..Theme::default()
+                },
+                "night is taken.",
+            ),
+            (
+                Theme {
+                    name: "White copy".to_string(),
+                    ..Theme::default()
+                },
+                "White copy is taken.",
+            ),
+        ] {
+            let form = serde_urlencoded::to_string(&theme).unwrap();
+            let (status, _, page) =
+                themes_post(&shelf.app, "/themes/save?original=Paper+copy", &form).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{problem}");
+            assert!(page.contains(problem), "{problem}: {page}");
+            assert!(
+                page.contains(&format!(r#"value="{}""#, theme.name)),
+                "{page}"
+            );
+        }
+        assert_eq!(saved_config(&shelf), before);
+    }
+
+    #[tokio::test]
+    async fn deleting_the_theme_in_use_goes_back_to_paper() {
+        let shelf = shelf();
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("Night")).await;
+        choose(&shelf.app, "Night copy", HERE, HERE).await;
+        let (status, location, _) =
+            themes_post(&shelf.app, "/themes/delete", &name_form("Night copy")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location, "/themes");
+        let config = saved_config(&shelf);
+        assert!(config.themes.is_empty());
+        assert_eq!(config.theme, "Paper");
+
+        // Built-in themes are not yours to delete or save over.
+        themes_post(&shelf.app, "/themes/delete", &name_form("Night")).await;
+        let form = serde_urlencoded::to_string(&theme::BUILT_IN[0]).unwrap();
+        themes_post(&shelf.app, "/themes/save?original=Paper", &form).await;
+        assert_eq!(saved_config(&shelf), config);
+    }
+
+    #[tokio::test]
+    async fn theme_changes_refuse_other_sites() {
+        let shelf = shelf();
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("Night")).await;
+        let before = saved_config(&shelf);
+        let form = serde_urlencoded::to_string(&Theme {
+            name: "Evil".to_string(),
+            ..Theme::default()
+        })
+        .unwrap();
+        for (uri, body) in [
+            ("/themes/duplicate", name_form("Night")),
+            ("/themes/delete", name_form("Night copy")),
+            ("/themes/save?original=Night+copy", form),
+        ] {
+            let (status, _, _) =
+                post_form(&shelf.app, uri, &body, "https://evil.example", HERE).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        }
+        assert_eq!(saved_config(&shelf), before);
+    }
+
+    #[tokio::test]
+    async fn a_broken_theme_in_the_config_is_shown_but_not_used() {
+        let shelf = shelf();
+        let path = shelf.dir.path().join("config.toml");
+        let mut config = saved_config(&shelf);
+        config.themes.push(Theme {
+            name: "Broken".to_string(),
+            bg: "red".to_string(),
+            ..Theme::default()
+        });
+        config.theme = "Broken".to_string();
+        config.save(&path).unwrap();
+
+        let page = local_get(&shelf.app, "/themes").await;
+        assert!(
+            page.contains("Not used: Broken. Background is not a color like #12ab34."),
+            "{page}"
+        );
+        let (_, _, css) = get(&shelf.app, "/theme.css").await;
+        assert!(css.contains("--bg: #fbf8f1;"), "{css}");
     }
 
     #[tokio::test]

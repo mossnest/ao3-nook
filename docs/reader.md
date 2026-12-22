@@ -1,6 +1,6 @@
 # Reader: the work page and the Appearance settings
 
-The reader is server-rendered and works without JavaScript. `settings.js` switches themes in place and adds a few keys. It is checked by hand (see the end of this document).
+The reader is server-rendered and works without JavaScript. `settings.js` switches themes in place, previews the theme being edited, and adds a few keys. It is checked by hand (see the end of this document).
 
 ## The work page
 
@@ -28,13 +28,24 @@ A chapter with no title is called "Chapter N", in the list and above its text.
 
 ## Appearance
 
-A panel in the header, opened with `Aa`, lists the themes: Paper (the default), White, Sepia, AO3, and Night. The one in use is marked. Picking one saves its name as `theme` in `config.toml`, so it is the same in every browser and after a change of port. It covers every page.
+A panel in the header, opened with `Aa`, lists the themes: the built-in ones, Paper (the default), White, Sepia, AO3, and Night, then your own. The one in use is marked. Picking one saves its name as `theme` in `config.toml`, so it is the same in every browser and after a change of port. "Edit themes" opens the Themes page.
 
-A theme is a set of named values (see `src/theme.rs`): the page's colors (background, surface, text, muted text, border, and accent), the header's colors (background, text, links, and border), the width of the text, and the line height. Every built-in theme has a width of 52.5 rem (about 105 characters per line) and a line height of 1.5, as on AO3. Buttons and inputs keep their own line height.
+A theme is a set of named values (see `src/theme.rs`):
+
+- Colors, for every page: the page's background, surface, text, muted text, border, and accent, and the header's background, text, links, and border.
+- The text of a work (the chapter, the Summary, and the Notes): its size (a percent of the page's text), its font, its width, its line height, the space between paragraphs, the indent of a paragraph's first line, and whether it is justified. The rest of the page keeps the app's own text.
+
+Every built-in theme reads like AO3: text at 100%, the sans font, a width of 52.5 rem (about 105 characters per line), a line height of 1.5, a line of space between paragraphs, no indent, and no justifying. The font is sans, serif, mono, or the name of a font on this computer. The zoom of the browser still changes the whole page.
 
 Every page links `/theme.css`, which the server builds from the theme in use, as CSS variables. `style.css` does the rest. A stylesheet is loaded before the page is drawn, so the theme does not flash, even with the script off. Without the script, picking a theme posts the form and the page comes back. With it, the theme switches in place and the panel stays open.
 
-There is no text size: text is 1rem, and the zoom of the browser changes it for the whole page.
+### The Themes page
+
+`/themes`, on this computer only, lists every theme. Each can be used or duplicated. The built-in ones cannot be changed: duplicate one to start your own. Your own themes can also be edited and deleted. Deleting the theme in use goes back to Paper.
+
+The editor has a field for each value, and a preview of a page header and a chapter beside it. With the script, the preview follows the fields as you type. Without it, the preview shows the saved theme. Renaming is the name field. A name is unique, ignoring case, and at most 40 characters. A value that is out of range comes back with the problem, as typed.
+
+Your themes are saved as `[[themes]]` in `config.toml`. A theme edited there by hand that has a mistake, or a name already in use, is left out, and the Themes page says why.
 
 ## Other keys
 
@@ -47,9 +58,10 @@ There is no text size: text is 1rem, and the zoom of the browser changes it for 
 `cargo test` does not run the script. Before a release, open a work with several chapters and the shelf with more than one page.
 
 1. Each theme changes the page, including the header and the shelf, and the panel marks it. Another page and a reload keep it. The theme does not flash on load. With the script off, picking a theme comes back to the same page in that theme.
-2. `/` focuses Search on the shelf, tag lists, and tag pages. It does nothing while a field has the focus.
-3. ← and → turn the pager on the shelf, and the chapters on a work.
-4. The chapter list opens and closes with the script off, and each link goes to its chapter.
-5. The first chapter has no Previous, the last has no Next, and a one-chapter work has no links.
-6. The Index button on Manage is disabled and says Indexing… until the page comes back.
-7. A work that is not in English: the browser's translator (Firefox and Chrome) offers to translate it from its language.
+2. In the theme editor, each field changes the preview as you type, and a saved theme looks the same on a work.
+3. `/` focuses Search on the shelf, tag lists, and tag pages. It does nothing while a field has the focus.
+4. ← and → turn the pager on the shelf, and the chapters on a work.
+5. The chapter list opens and closes with the script off, and each link goes to its chapter.
+6. The first chapter has no Previous, the last has no Next, and a one-chapter work has no links.
+7. The Index button on Manage is disabled and says Indexing… until the page comes back.
+8. A work that is not in English: the browser's translator (Firefox and Chrome) offers to translate it from its language.

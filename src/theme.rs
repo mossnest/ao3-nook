@@ -1,144 +1,318 @@
-//! Themes: the colors of every page, and the width and line spacing of the text.
-//! The built-in themes live here. The one in use is named in `config.toml`, and
-//! `/theme.css` turns it into the CSS variables that `style.css` uses.
+//! Themes: the colors of every page, and how the reading text is set.
+//! The built-in themes live here. Your own themes and the name of the one in use
+//! are in `config.toml`. `/theme.css` turns the theme in use into the CSS
+//! variables that `style.css` uses.
 
-/// A color as `#rrggbb`.
-type Color = &'static str;
+use std::sync::LazyLock;
 
-#[derive(Debug, PartialEq)]
+use serde::{Deserialize, Serialize};
+
+/// Every value is a color (`#rrggbb`), a number within its [`Range`], or a font.
+/// A missing value is Paper's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Theme {
-    pub name: &'static str,
-    pub colors: Colors,
-    /// The width of the text, in rem.
-    pub width: f64,
-    /// The line height.
-    pub spacing: f64,
-}
-
-#[derive(Debug, PartialEq)]
-pub struct Colors {
-    pub bg: Color,
+    pub name: String,
+    pub bg: String,
     /// Bars and fields set on the page, such as buttons.
-    pub surface: Color,
-    pub text: Color,
+    pub surface: String,
+    pub text: String,
     /// Less important text, such as counts and dates.
-    pub muted: Color,
-    pub border: Color,
+    pub muted: String,
+    pub border: String,
     /// Links and the chosen control.
-    pub accent: Color,
-    pub header_bg: Color,
-    pub header_text: Color,
+    pub accent: String,
+    pub header_bg: String,
+    pub header_text: String,
     /// The links in the header.
-    pub header_muted: Color,
-    pub header_border: Color,
+    pub header_muted: String,
+    pub header_border: String,
+    /// The reading text, as a percentage of the browser's text size.
+    pub text_size: f64,
+    /// `sans`, `serif`, `mono`, or the name of a font on this computer.
+    pub font: String,
+    /// The width of the reading text, in rem.
+    pub width: f64,
+    pub line_height: f64,
+    /// The space after a paragraph, in em.
+    pub paragraph_spacing: f64,
+    /// The first line of a paragraph, in em.
+    pub indent: f64,
+    pub justify: bool,
 }
 
-/// The width and spacing every built-in theme starts with: about 105 characters
-/// per line, and AO3's line height.
-const WIDTH: f64 = 52.5;
-const SPACING: f64 = 1.5;
+/// The values a number may take. `step` is for the form.
+pub struct Range {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
 
-/// A theme whose header is the surface color, with the page's own text colors.
-const fn plain(
-    name: &'static str,
-    [bg, surface, text, muted, border, accent]: [Color; 6],
-) -> Theme {
+pub const TEXT_SIZE: Range = Range {
+    min: 75.0,
+    max: 200.0,
+    step: 5.0,
+};
+pub const WIDTH: Range = Range {
+    min: 30.0,
+    max: 90.0,
+    step: 0.5,
+};
+pub const LINE_HEIGHT: Range = Range {
+    min: 1.0,
+    max: 2.5,
+    step: 0.05,
+};
+pub const PARAGRAPH_SPACING: Range = Range {
+    min: 0.0,
+    max: 3.0,
+    step: 0.1,
+};
+pub const INDENT: Range = Range {
+    min: 0.0,
+    max: 4.0,
+    step: 0.5,
+};
+
+/// The longest name of a theme or a font.
+const MAX_NAME: usize = 40;
+
+/// The font stacks behind `sans`, `serif`, and `mono`. A font named by hand
+/// falls back to sans.
+pub const FONTS: [(&str, &str); 3] = [
+    (
+        "sans",
+        r#"system-ui, -apple-system, "Segoe UI", sans-serif"#,
+    ),
+    (
+        "serif",
+        r#"Georgia, "Noto Serif", "Times New Roman", serif"#,
+    ),
+    ("mono", r#"ui-monospace, "Cascadia Mono", Menlo, monospace"#),
+];
+
+/// A theme whose header is the surface color, with the page's own text colors,
+/// and AO3's text: sans, about 105 characters per line, and a line height of 1.5.
+fn plain(name: &str, [bg, surface, text, muted, border, accent]: [&str; 6]) -> Theme {
     Theme {
-        name,
-        colors: Colors {
-            bg,
-            surface,
-            text,
-            muted,
-            border,
-            accent,
-            header_bg: surface,
-            header_text: text,
-            header_muted: muted,
-            header_border: border,
-        },
-        width: WIDTH,
-        spacing: SPACING,
+        name: name.to_string(),
+        bg: bg.to_string(),
+        surface: surface.to_string(),
+        text: text.to_string(),
+        muted: muted.to_string(),
+        border: border.to_string(),
+        accent: accent.to_string(),
+        header_bg: surface.to_string(),
+        header_text: text.to_string(),
+        header_muted: muted.to_string(),
+        header_border: border.to_string(),
+        text_size: 100.0,
+        font: "sans".to_string(),
+        width: 52.5,
+        line_height: 1.5,
+        paragraph_spacing: 1.0,
+        indent: 0.0,
+        justify: false,
     }
 }
 
-/// The first is the default.
-pub const BUILT_IN: [Theme; 5] = [
-    plain(
-        "Paper",
-        [
-            "#fbf8f1", "#f3eee3", "#2b2a27", "#7a756b", "#ddd6c6", "#8a3b2f",
-        ],
-    ),
-    plain(
-        "White",
-        [
-            "#ffffff", "#f4f5f7", "#1c1c1e", "#6b7078", "#dfe1e5", "#1a5fb4",
-        ],
-    ),
-    plain(
-        "Sepia",
-        [
-            "#f4ecd8", "#ebe1c7", "#5b4636", "#8d7a66", "#d9cba9", "#96512a",
-        ],
-    ),
-    // White page, dark red links, and the red header bar.
-    Theme {
-        name: "AO3",
-        colors: Colors {
-            bg: "#ffffff",
-            surface: "#f2f2f2",
-            text: "#222222",
-            muted: "#555555",
-            border: "#cccccc",
-            accent: "#990000",
-            header_bg: "#990000",
-            header_text: "#ffffff",
-            header_muted: "#ffffff",
-            header_border: "#770000",
-        },
-        width: WIDTH,
-        spacing: SPACING,
-    },
-    plain(
-        "Night",
-        [
-            "#111316", "#1a1d21", "#c5c9cf", "#858b94", "#2a2e34", "#7fa8d8",
-        ],
-    ),
+const PAPER: [&str; 6] = [
+    "#fbf8f1", "#f3eee3", "#2b2a27", "#7a756b", "#ddd6c6", "#8a3b2f",
 ];
 
+impl Default for Theme {
+    fn default() -> Self {
+        plain("", PAPER)
+    }
+}
+
+/// The first is the default. They cannot be changed, only copied.
+pub static BUILT_IN: LazyLock<[Theme; 5]> = LazyLock::new(|| {
+    [
+        plain("Paper", PAPER),
+        plain(
+            "White",
+            [
+                "#ffffff", "#f4f5f7", "#1c1c1e", "#6b7078", "#dfe1e5", "#1a5fb4",
+            ],
+        ),
+        plain(
+            "Sepia",
+            [
+                "#f4ecd8", "#ebe1c7", "#5b4636", "#8d7a66", "#d9cba9", "#96512a",
+            ],
+        ),
+        // White page, dark red links, and the red header bar.
+        Theme {
+            header_bg: "#990000".to_string(),
+            header_text: "#ffffff".to_string(),
+            header_muted: "#ffffff".to_string(),
+            header_border: "#770000".to_string(),
+            ..plain(
+                "AO3",
+                [
+                    "#ffffff", "#f2f2f2", "#222222", "#555555", "#cccccc", "#990000",
+                ],
+            )
+        },
+        plain(
+            "Night",
+            [
+                "#111316", "#1a1d21", "#c5c9cf", "#858b94", "#2a2e34", "#7fa8d8",
+            ],
+        ),
+    ]
+});
+
+pub fn is_built_in(name: &str) -> bool {
+    BUILT_IN.iter().any(|theme| same_name(&theme.name, name))
+}
+
+/// Names are compared without case, so "night" is taken by Night.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// The built-in themes, then your own. One of yours is left out if something
+/// in it is wrong, or if an earlier theme has its name.
+pub fn all(custom: &[Theme]) -> Vec<&Theme> {
+    let mut themes: Vec<&Theme> = BUILT_IN.iter().collect();
+    for theme in custom {
+        if theme.check().is_ok() && !themes.iter().any(|t| same_name(&t.name, &theme.name)) {
+            themes.push(theme);
+        }
+    }
+    themes
+}
+
 /// The theme with this name. An unknown name is the default theme.
-pub fn find(name: &str) -> &'static Theme {
-    BUILT_IN
-        .iter()
+pub fn find<'a>(custom: &'a [Theme], name: &str) -> &'a Theme {
+    all(custom)
+        .into_iter()
         .find(|theme| theme.name == name)
         .unwrap_or(&BUILT_IN[0])
 }
 
 impl Theme {
-    /// The theme as CSS variables on `:root`.
+    /// What is wrong with the theme, said for the person who made it.
+    pub fn check(&self) -> Result<(), String> {
+        let name = &self.name;
+        if name.trim().is_empty() || name.trim() != name {
+            return Err("A theme needs a name, without spaces around it.".to_string());
+        }
+        if name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
+            return Err(format!("A name has up to {MAX_NAME} characters."));
+        }
+        for (label, _, color) in self.colors() {
+            if !is_color(color) {
+                return Err(format!("{label} is not a color like #12ab34."));
+            }
+        }
+        for (label, value, range) in self.numbers() {
+            if !(range.min..=range.max).contains(&value) {
+                return Err(format!("{label} goes from {} to {}.", range.min, range.max));
+            }
+        }
+        if !is_font(&self.font) {
+            return Err(format!(
+                "Font is sans, serif, mono, or a font's name: up to {MAX_NAME} letters, \
+                 digits, spaces, and - _ ."
+            ));
+        }
+        Ok(())
+    }
+
+    /// The colors, with their labels in the editor and their keys. A key with
+    /// `-` for `_` is the name of its CSS variable.
+    pub fn colors(&self) -> [(&'static str, &'static str, &str); 10] {
+        [
+            ("Background", "bg", &self.bg),
+            ("Surface", "surface", &self.surface),
+            ("Text", "text", &self.text),
+            ("Muted text", "muted", &self.muted),
+            ("Border", "border", &self.border),
+            ("Accent", "accent", &self.accent),
+            ("Header", "header_bg", &self.header_bg),
+            ("Header text", "header_text", &self.header_text),
+            ("Header links", "header_muted", &self.header_muted),
+            ("Header border", "header_border", &self.header_border),
+        ]
+    }
+
+    fn numbers(&self) -> [(&'static str, f64, &'static Range); 5] {
+        [
+            ("Text size", self.text_size, &TEXT_SIZE),
+            ("Width", self.width, &WIDTH),
+            ("Line height", self.line_height, &LINE_HEIGHT),
+            (
+                "Paragraph spacing",
+                self.paragraph_spacing,
+                &PARAGRAPH_SPACING,
+            ),
+            ("Indent", self.indent, &INDENT),
+        ]
+    }
+
+    /// The theme as CSS variables on `:root`. Only for a theme that passes [`Theme::check`].
     pub fn css(&self) -> String {
-        let c = &self.colors;
-        let scheme = if is_dark(c.bg) { "dark" } else { "light" };
-        format!(
-            ":root {{\n  color-scheme: {scheme};\n  --bg: {};\n  --surface: {};\n  --text: {};\n  \
-             --muted: {};\n  --border: {};\n  --accent: {};\n  --header-bg: {};\n  \
-             --header-text: {};\n  --header-muted: {};\n  --header-border: {};\n  \
-             --width: {}rem;\n  --spacing: {};\n}}\n",
-            c.bg,
-            c.surface,
-            c.text,
-            c.muted,
-            c.border,
-            c.accent,
-            c.header_bg,
-            c.header_text,
-            c.header_muted,
-            c.header_border,
-            self.width,
-            self.spacing,
-        )
+        let variables: String = self
+            .variables()
+            .iter()
+            .map(|(name, value)| format!("  {name}: {value};\n"))
+            .collect();
+        format!(":root {{\n{variables}}}\n")
+    }
+
+    /// The CSS variables, by name. Also set on the editor's preview.
+    pub fn variables(&self) -> [(&'static str, String); 18] {
+        let scheme = if is_dark(&self.bg) { "dark" } else { "light" };
+        [
+            ("color-scheme", scheme.to_string()),
+            ("--bg", self.bg.clone()),
+            ("--surface", self.surface.clone()),
+            ("--text", self.text.clone()),
+            ("--muted", self.muted.clone()),
+            ("--border", self.border.clone()),
+            ("--accent", self.accent.clone()),
+            ("--header-bg", self.header_bg.clone()),
+            ("--header-text", self.header_text.clone()),
+            ("--header-muted", self.header_muted.clone()),
+            ("--header-border", self.header_border.clone()),
+            ("--text-size", format!("{}rem", self.text_size / 100.0)),
+            ("--font", font_stack(&self.font)),
+            ("--width", format!("{}rem", self.width)),
+            ("--line-height", self.line_height.to_string()),
+            (
+                "--paragraph-spacing",
+                format!("{}em", self.paragraph_spacing),
+            ),
+            ("--indent", format!("{}em", self.indent)),
+            (
+                "--align",
+                if self.justify { "justify" } else { "start" }.to_string(),
+            ),
+        ]
+    }
+}
+
+fn is_color(value: &str) -> bool {
+    value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// A font name goes into the CSS in quotes, so it may not hold quotes or other punctuation.
+fn is_font(value: &str) -> bool {
+    value.trim() == value
+        && !value.is_empty()
+        && value.chars().count() <= MAX_NAME
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+}
+
+pub fn font_stack(font: &str) -> String {
+    match FONTS.iter().find(|(name, _)| *name == font) {
+        Some((_, stack)) => stack.to_string(),
+        None => format!("\"{font}\", {}", FONTS[0].1),
     }
 }
 
@@ -157,45 +331,144 @@ fn is_dark(color: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn paper_is_the_default_and_unknown_names_fall_back_to_it() {
-        assert_eq!(find("Night").name, "Night");
-        assert_eq!(find("Nope").name, "Paper");
-        assert_eq!(find("").name, "Paper");
+    fn named(name: &str) -> Theme {
+        Theme {
+            name: name.to_string(),
+            ..Theme::default()
+        }
+    }
+
+    fn names<'a>(themes: &[&'a Theme]) -> Vec<&'a str> {
+        themes.iter().map(|theme| theme.name.as_str()).collect()
     }
 
     #[test]
-    fn names_are_unique() {
-        for (i, theme) in BUILT_IN.iter().enumerate() {
-            assert!(BUILT_IN[..i].iter().all(|other| other.name != theme.name));
+    fn paper_is_the_default_and_unknown_names_fall_back_to_it() {
+        assert_eq!(find(&[], "Night").name, "Night");
+        assert_eq!(find(&[], "Nope").name, "Paper");
+        assert_eq!(find(&[], "").name, "Paper");
+    }
+
+    #[test]
+    fn the_built_in_themes_pass_their_own_checks() {
+        for theme in BUILT_IN.iter() {
+            assert_eq!(theme.check(), Ok(()), "{}", theme.name);
+        }
+    }
+
+    #[test]
+    fn your_own_themes_come_after_the_built_in_ones() {
+        let custom = [named("Mine")];
+        assert_eq!(
+            names(&all(&custom)),
+            ["Paper", "White", "Sepia", "AO3", "Night", "Mine"]
+        );
+        assert_eq!(find(&custom, "Mine").name, "Mine");
+    }
+
+    #[test]
+    fn a_broken_or_repeated_theme_is_left_out() {
+        let broken = Theme {
+            bg: "red".to_string(),
+            ..named("Broken")
+        };
+        let custom = [broken, named("night"), named("Mine"), named("MINE")];
+        assert_eq!(
+            names(&all(&custom)),
+            ["Paper", "White", "Sepia", "AO3", "Night", "Mine"]
+        );
+        assert_eq!(find(&custom, "Broken").name, "Paper");
+    }
+
+    #[test]
+    fn check_says_what_is_wrong() {
+        let wrong = |theme: Theme| theme.check().unwrap_err();
+        assert!(wrong(named("")).contains("name"));
+        assert!(wrong(named(" Mine")).contains("name"));
+        assert!(wrong(named(&"x".repeat(41))).contains("40"));
+        for accent in ["#12345", "#12345g", "red", "#1234567"] {
+            let theme = Theme {
+                accent: accent.to_string(),
+                ..named("A")
+            };
+            assert!(wrong(theme).contains("Accent"), "{accent}");
+        }
+        let narrow = Theme {
+            width: 10.0,
+            ..named("A")
+        };
+        assert!(wrong(narrow).contains("Width goes from 30 to 90"));
+        let unset = Theme {
+            line_height: f64::NAN,
+            ..named("A")
+        };
+        assert!(wrong(unset).contains("Line height"));
+        for font in ["", " serif", "Evil\"; } body { x", "a{b}", "A<b>"] {
+            let theme = Theme {
+                font: font.to_string(),
+                ..named("A")
+            };
+            assert!(wrong(theme).contains("Font"), "{font}");
+        }
+        for font in ["serif", "Noto Serif CJK SC", "思源宋体", "Iosevka-Term"] {
+            let theme = Theme {
+                font: font.to_string(),
+                ..named("A")
+            };
+            assert_eq!(theme.check(), Ok(()), "{font}");
         }
     }
 
     #[test]
     fn css_sets_every_variable() {
-        let css = find("AO3").css();
+        let theme = Theme {
+            text_size: 125.0,
+            font: "Noto Serif CJK SC".to_string(),
+            justify: true,
+            indent: 2.0,
+            ..BUILT_IN[3].clone()
+        };
+        let css = theme.css();
         for line in [
             "color-scheme: light;",
             "--bg: #ffffff;",
             "--accent: #990000;",
             "--header-bg: #990000;",
             "--header-text: #ffffff;",
+            "--text-size: 1.25rem;",
+            r#"--font: "Noto Serif CJK SC", system-ui"#,
             "--width: 52.5rem;",
-            "--spacing: 1.5;",
+            "--line-height: 1.5;",
+            "--paragraph-spacing: 1em;",
+            "--indent: 2em;",
+            "--align: justify;",
         ] {
             assert!(css.contains(line), "{line} in {css}");
         }
+        let paper = find(&[], "Paper").css();
+        assert!(paper.contains("--align: start;"), "{paper}");
+        assert!(paper.contains("--font: system-ui"), "{paper}");
     }
 
     #[test]
     fn only_night_is_dark() {
-        for theme in &BUILT_IN {
-            assert_eq!(
-                is_dark(theme.colors.bg),
-                theme.name == "Night",
-                "{}",
-                theme.name
-            );
+        for theme in BUILT_IN.iter() {
+            assert_eq!(is_dark(&theme.bg), theme.name == "Night", "{}", theme.name);
         }
+    }
+
+    #[test]
+    fn a_saved_theme_reads_back_and_missing_values_are_papers() {
+        let theme = Theme {
+            justify: true,
+            ..BUILT_IN[4].clone()
+        };
+        let text = toml::to_string(&theme).unwrap();
+        assert_eq!(toml::from_str::<Theme>(&text).unwrap(), theme);
+
+        let partial: Theme = toml::from_str("name = \"Mine\"\nbg = \"#000000\"\n").unwrap();
+        assert_eq!(partial.bg, "#000000");
+        assert_eq!(partial.text, BUILT_IN[0].text);
+        assert_eq!(partial.width, 52.5);
     }
 }

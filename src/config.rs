@@ -1,5 +1,5 @@
-//! `config.toml`: the folder list, the port `serve` listens on, and the theme.
-//! The server binds to this computer only.
+//! `config.toml`: the folder list, the port `serve` listens on, the theme in
+//! use, and your own themes. The server binds to this computer only.
 
 use std::fs;
 use std::path::{self, Path, PathBuf};
@@ -7,7 +7,7 @@ use std::path::{self, Path, PathBuf};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::theme;
+use crate::theme::{self, Theme};
 
 /// `serve` listens here and nowhere else.
 pub const HOST: &str = "127.0.0.1";
@@ -19,6 +19,9 @@ pub struct Config {
     pub port: u16,
     /// The name of the theme in use. An unknown name is the default theme.
     pub theme: String,
+    /// Your own themes, after the built-in ones.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub themes: Vec<Theme>,
 }
 
 impl Default for Config {
@@ -26,7 +29,8 @@ impl Default for Config {
         Self {
             dirs: Vec::new(),
             port: 7600,
-            theme: theme::BUILT_IN[0].name.to_string(),
+            theme: theme::BUILT_IN[0].name.clone(),
+            themes: Vec::new(),
         }
     }
 }
@@ -89,7 +93,12 @@ mod tests {
         let config = Config {
             dirs: vec![PathBuf::from("/some/where")],
             port: 9000,
-            theme: "Night".to_string(),
+            theme: "Mine".to_string(),
+            themes: vec![Theme {
+                name: "Mine".to_string(),
+                justify: true,
+                ..theme::BUILT_IN[4].clone()
+            }],
         };
         config.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();

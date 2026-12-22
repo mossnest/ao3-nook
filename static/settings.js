@@ -1,5 +1,6 @@
 // Picking a theme in the Appearance panel saves it and switches without a reload.
-// Without this script the form posts and the page comes back.
+// Without this script the form posts and the page comes back. The theme editor's
+// preview follows the form.
 // It also focuses Search on `/`, and turns pages and chapters with the arrow keys.
 (() => {
   document.addEventListener("DOMContentLoaded", () => {
@@ -22,6 +23,25 @@
       for (const button of themes.querySelectorAll("button")) {
         button.setAttribute("aria-pressed", String(button === choice));
       }
+    });
+
+    // The theme editor's preview follows the form as you type. Saving is still the form's.
+    const preview = document.querySelector(".preview");
+    document.querySelector("form.theme-form")?.addEventListener("input", (event) => {
+      const input = event.target;
+      const name = input.dataset.var;
+      if (!name) return;
+      let value = input.value;
+      if (input.type === "checkbox") {
+        value = input.checked ? "justify" : "start";
+      } else if (input.type === "number") {
+        if (value === "") return;
+        value = `${Number(value) * Number(input.dataset.scale)}${input.dataset.unit}`;
+      } else if (name === "--font") {
+        const known = document.querySelector(`#fonts option[value="${CSS.escape(value)}"]`);
+        value = known ? known.dataset.stack : `"${value.replace(/["\\]/g, "")}", ${input.dataset.fallback}`;
+      }
+      preview.style.setProperty(name, value);
     });
 
     // Close the panel when clicking elsewhere.

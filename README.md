@@ -13,7 +13,7 @@ A tiny, personal, local-first shelf and reader for AO3 works you have downloaded
 - Your downloads stay where they are. The index can be rebuilt any time.
 - Read one chapter per page, with keyboard shortcuts to turn pages.
 - Browse and search by author, fandom, relationship, character, and tag.
-- Customizable themes, text width, and line spacing.
+- Themes you can make your own: colors, and the font, size, width, and spacing of the text.
 
 ## Download and run
 

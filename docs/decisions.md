@@ -69,11 +69,13 @@ A wrong index version means `reset` and `index`, which takes a minute. A migrati
 
 ## Server-rendered pages, one small script
 
-The pages are HTML and CSS from `maud`. The script only adds comfort: switching themes in place and a few keys. Everything important works without it. It is plain JavaScript in one file, so there is no build step. The strict Content-Security-Policy follows from that: no inline script is ever needed.
+The pages are HTML and CSS from `maud`. The script only adds comfort: switching themes in place, the theme editor's preview, and a few keys. Everything important works without it. It is plain JavaScript in one file, so there is no build step. The strict Content-Security-Policy follows from that: no inline script is ever needed.
 
 ## Themes are named values, kept in the config
 
 A theme is a fixed set of named colors and sizes, not CSS, as in terminal emulators and e-book readers. The theme in use is in `config.toml`, not in the browser: a browser keeps saved settings per address, port included, so a change of port lost them, and each browser had its own. The server serves the theme as `/theme.css`, so it shows before the page is drawn, with no script. Being on this computer, as for Manage, is what lets a page change it.
+
+The built-in themes cannot be changed, only duplicated, so an update can fix them without touching yours, and there is no "reset". A theme has no parent: a copy has every value, so it never changes under you. The reading values apply to the text of a work only, so the rest of the app keeps a size and font that fit its layout.
 
 ## One search box on the shelf
 
