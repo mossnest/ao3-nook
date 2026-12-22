@@ -44,6 +44,9 @@
       preview.style.setProperty(name, value);
     });
 
+    // A theme copied as TOML is selected at once, ready to copy.
+    document.querySelector(".as-toml textarea")?.addEventListener("focus", (event) => event.target.select());
+
     // Close the panel when clicking elsewhere.
     const panel = document.querySelector(".appearance");
     document.addEventListener("click", (event) => {

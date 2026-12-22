@@ -17,7 +17,7 @@ POST /manage/add  /manage/remove  /manage/index  /manage/port   this computer on
 POST /theme                                save the theme in use, this computer only
 GET  /theme.css                            the theme in use, as CSS variables
 GET  /themes?edit=<name>                   the themes and the editor, this computer only
-POST /themes/duplicate  /themes/save?original=<name>  /themes/delete   this computer only
+POST /themes/duplicate  /themes/save?original=<name>  /themes/delete  /themes/paste   this computer only
 GET  /static/style.css  settings.js
 ```
 

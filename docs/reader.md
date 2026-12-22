@@ -47,6 +47,12 @@ The editor has a field for each value, and a preview of a page header and a chap
 
 Your themes are saved as `[[themes]]` in `config.toml`. A theme edited there by hand that has a mistake, or a name already in use, is left out, and the Themes page says why.
 
+### Copy and paste
+
+To share a theme or keep it, "Copy as TOML" in the editor shows the saved theme as a `[[themes]]` table, the same as in `config.toml`. The script selects it all when it gets the focus.
+
+"Paste a theme" on the Themes page adds the themes in pasted TOML, one `[[themes]]` table each. A missing value is Paper's, and a name that is taken gets " copy". If anything in the text is wrong, nothing is added: the text comes back with the problem. The first theme added opens in the editor.
+
 ## Other keys
 
 - `/` focuses Search, unless a field has the focus.
@@ -58,7 +64,7 @@ Your themes are saved as `[[themes]]` in `config.toml`. A theme edited there by 
 `cargo test` does not run the script. Before a release, open a work with several chapters and the shelf with more than one page.
 
 1. Each theme changes the page, including the header and the shelf, and the panel marks it. Another page and a reload keep it. The theme does not flash on load. With the script off, picking a theme comes back to the same page in that theme.
-2. In the theme editor, each field changes the preview as you type, and a saved theme looks the same on a work.
+2. In the theme editor, each field changes the preview as you type, and a saved theme looks the same on a work. Clicking in "Copy as TOML" selects it all.
 3. `/` focuses Search on the shelf, tag lists, and tag pages. It does nothing while a field has the focus.
 4. ← and → turn the pager on the shelf, and the chapters on a work.
 5. The chapter list opens and closes with the script off, and each link goes to its chapter.

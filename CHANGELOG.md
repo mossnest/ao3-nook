@@ -5,6 +5,7 @@
 ### Added
 
 - A Themes page, from "Edit themes" in the Appearance panel: duplicate a theme, then edit its colors and the text of a work (size, font, width, line height, paragraph spacing, indent, and justify), with a live preview.
+- Copy a theme as TOML to share or keep it, and paste one to add it.
 
 ### Changed
 

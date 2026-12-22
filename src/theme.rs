@@ -185,6 +185,29 @@ pub fn all(custom: &[Theme]) -> Vec<&Theme> {
     themes
 }
 
+/// Themes as `[[themes]]` tables, the way `config.toml` keeps them.
+#[derive(Serialize, Deserialize)]
+struct Tables {
+    #[serde(default)]
+    themes: Vec<Theme>,
+}
+
+/// Themes pasted as TOML, each one checked. A missing value is Paper's.
+pub fn parse(text: &str) -> Result<Vec<Theme>, String> {
+    let tables: Tables = toml::from_str(text)
+        .map_err(|error| format!("This is not a theme in TOML: {}", error.message()))?;
+    if tables.themes.is_empty() {
+        return Err("Paste a theme that starts with [[themes]].".to_string());
+    }
+    for theme in &tables.themes {
+        theme.check().map_err(|problem| match theme.name.as_str() {
+            "" => problem,
+            name => format!("{name}: {problem}"),
+        })?;
+    }
+    Ok(tables.themes)
+}
+
 /// The theme with this name. An unknown name is the default theme.
 pub fn find<'a>(custom: &'a [Theme], name: &str) -> &'a Theme {
     all(custom)
@@ -251,6 +274,14 @@ impl Theme {
             ),
             ("Indent", self.indent, &INDENT),
         ]
+    }
+
+    /// The theme as TOML to copy: a `[[themes]]` table, for the Themes page or `config.toml`.
+    pub fn to_toml(&self) -> String {
+        toml::to_string(&Tables {
+            themes: vec![self.clone()],
+        })
+        .expect("a theme serializes")
     }
 
     /// The theme as CSS variables on `:root`. Only for a theme that passes [`Theme::check`].
@@ -470,5 +501,49 @@ mod tests {
         assert_eq!(partial.bg, "#000000");
         assert_eq!(partial.text, BUILT_IN[0].text);
         assert_eq!(partial.width, 52.5);
+    }
+
+    #[test]
+    fn a_copied_theme_pastes_back() {
+        let theme = Theme {
+            indent: 1.5,
+            ..named("Example")
+        };
+        let text = theme.to_toml();
+        assert!(
+            text.starts_with("[[themes]]\nname = \"Example\"\n"),
+            "{text}"
+        );
+        assert_eq!(parse(&text), Ok(vec![theme.clone()]));
+        let two = format!("{text}\n{}", BUILT_IN[4].to_toml());
+        assert_eq!(parse(&two), Ok(vec![theme, BUILT_IN[4].clone()]));
+
+        let partial = parse("[[themes]]\nname = \"Mine\"\naccent = \"#123456\"\n").unwrap();
+        assert_eq!(partial[0].accent, "#123456");
+        assert_eq!(partial[0].bg, BUILT_IN[0].bg);
+    }
+
+    #[test]
+    fn a_pasted_mistake_is_explained() {
+        for (text, problem) in [
+            ("[[themes]\n", "This is not a theme in TOML: "),
+            (
+                "name = \"Mine\"\n",
+                "Paste a theme that starts with [[themes]].",
+            ),
+            ("", "Paste a theme that starts with [[themes]]."),
+            (
+                "[[themes]]\nname = \"Mine\"\nwidth = 9\n",
+                "Mine: Width goes from 30 to 90.",
+            ),
+            (
+                "[[themes]]\nname = \"Mine\"\nwidth = \"wide\"\n",
+                "This is not a theme in TOML: ",
+            ),
+            ("[[themes]]\nbg = \"#000000\"\n", "A theme needs a name"),
+        ] {
+            let error = parse(text).unwrap_err();
+            assert!(error.starts_with(problem), "{text:?}: {error}");
+        }
     }
 }

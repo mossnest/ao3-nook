@@ -234,10 +234,12 @@ fn edit_url(name: &str) -> String {
 }
 
 /// Every theme, to use or copy, and yours to edit, rename, or delete.
+/// `pasted` is text that could not be added, to fix and try again.
 pub fn themes(
     look: &Look,
     unused: &[Unused],
     editing: Option<&Editing>,
+    pasted: Option<&str>,
     notice: Option<&str>,
 ) -> Markup {
     layout(
@@ -283,6 +285,18 @@ pub fn themes(
                     p class="note" {
                         "Not used: " (theme.name) ". " (theme.reason)
                         " Fix it in " code { "config.toml" } "."
+                    }
+                }
+                details class="paste" open[pasted.is_some()] {
+                    summary { "Paste a theme" }
+                    form method="post" action="/themes/paste" {
+                        label class="field" {
+                            span { "A theme copied as TOML, from its editor or from " code { "config.toml" } "." }
+                            textarea name="toml" rows="8" required spellcheck="false" {
+                                (pasted.unwrap_or_default())
+                            }
+                        }
+                        button type="submit" { "Add" }
                     }
                 }
                 @if let Some(editing) = editing {
@@ -351,6 +365,13 @@ fn editor(editing: &Editing) -> Markup {
                 div class="actions" {
                     button type="submit" { "Save" }
                     a href="/themes" { "Cancel" }
+                }
+                details class="as-toml" {
+                    summary { "Copy as TOML" }
+                    label class="field" {
+                        span { "To share the theme, or to keep it. Save first to copy your changes." }
+                        textarea readonly rows="20" spellcheck="false" { (theme.to_toml()) }
+                    }
                 }
             }
             div class="preview" style=(preview_style) aria-label="Preview" {

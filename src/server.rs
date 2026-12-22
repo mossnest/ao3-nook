@@ -248,6 +248,7 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
         .route("/themes/duplicate", axum::routing::post(duplicate_theme))
         .route("/themes/save", axum::routing::post(save_theme))
         .route("/themes/delete", axum::routing::post(delete_theme))
+        .route("/themes/paste", axum::routing::post(paste_themes))
         .route("/manage", get(manage_page))
         .route("/manage/add", axum::routing::post(manage_add))
         .route("/manage/remove", axum::routing::post(manage_remove))
@@ -354,7 +355,7 @@ async fn themes_page(
     let notice = take_notice(&state);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        themes_markup(&config, editing.as_ref(), notice.as_deref()),
+        themes_markup(&config, editing.as_ref(), None, notice.as_deref()),
     )
         .into_response())
 }
@@ -362,6 +363,7 @@ async fn themes_page(
 fn themes_markup(
     config: &Config,
     editing: Option<&pages::Editing>,
+    pasted: Option<&str>,
     notice: Option<&str>,
 ) -> Markup {
     let look = look(config);
@@ -377,7 +379,7 @@ fn themes_markup(
                 .unwrap_or_else(|| "Another theme has its name.".to_string()),
         })
         .collect::<Vec<_>>();
-    pages::themes(&look, &unused, editing, notice)
+    pages::themes(&look, &unused, editing, pasted, notice)
 }
 
 /// One of your themes that is in use, by name. Built-in themes cannot be changed.
@@ -398,7 +400,29 @@ fn redirect_themes(edit: Option<&str>) -> Response {
     }
 }
 
-/// A copy named "<name> copy", or "<name> copy 2" and on if that is taken.
+/// `name` if no theme has it, or else "<name> copy", "<name> copy 2", and on.
+fn free_name(config: &Config, name: &str) -> String {
+    let taken = |name: &str| {
+        theme::is_built_in(name)
+            || config
+                .themes
+                .iter()
+                .any(|t| theme::same_name(&t.name, name))
+    };
+    if !taken(name) {
+        return name.to_string();
+    }
+    // Room for " copy 99" within the longest name.
+    let base = format!(
+        "{} copy",
+        name.chars().take(32).collect::<String>().trim_end()
+    );
+    std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base} {n}")))
+        .find(|name| !taken(name))
+        .expect("some name is free")
+}
+
 async fn duplicate_theme(
     State(state): State<Shared>,
     headers: HeaderMap,
@@ -416,28 +440,47 @@ async fn duplicate_theme(
         flash(&state, "That theme is gone.");
         return Ok(redirect_themes(None));
     };
-    let taken = |name: &str| {
-        theme::is_built_in(name)
-            || config
-                .themes
-                .iter()
-                .any(|t| theme::same_name(&t.name, name))
-    };
-    // Room for " copy 99" within the longest name.
-    let base = format!(
-        "{} copy",
-        source.name.chars().take(32).collect::<String>().trim_end()
-    );
-    let name = std::iter::once(base.clone())
-        .chain((2..).map(|n| format!("{base} {n}")))
-        .find(|name| !taken(name))
-        .expect("some name is free");
+    let name = free_name(&config, &source.name);
     config.themes.push(Theme {
         name: name.clone(),
         ..source
     });
     config.save(&state.config_path)?;
     Ok(redirect_themes(Some(&name)))
+}
+
+#[derive(Deserialize)]
+struct PasteForm {
+    toml: String,
+}
+
+/// Adds the pasted themes. A name that is taken gets " copy". Text with a
+/// mistake comes back as it was pasted, with what is wrong.
+async fn paste_themes(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<PasteForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    let mut config = config(&state)?;
+    let pasted = match theme::parse(&form.toml) {
+        Ok(pasted) => pasted,
+        Err(problem) => {
+            let page = themes_markup(&config, None, Some(&form.toml), Some(&problem));
+            return Ok((StatusCode::BAD_REQUEST, page).into_response());
+        }
+    };
+    let mut names = Vec::new();
+    for theme in pasted {
+        let name = free_name(&config, &theme.name);
+        names.push(name.clone());
+        config.themes.push(Theme { name, ..theme });
+    }
+    config.save(&state.config_path)?;
+    flash(&state, format!("Added {}.", names.join(", ")));
+    Ok(redirect_themes(Some(&names[0])))
 }
 
 #[derive(Deserialize)]
@@ -479,7 +522,7 @@ async fn save_theme(
             original: &query.original,
             theme: &theme,
         };
-        let page = themes_markup(&config, Some(&editing), Some(&problem));
+        let page = themes_markup(&config, Some(&editing), None, Some(&problem));
         return Ok((StatusCode::BAD_REQUEST, page).into_response());
     }
     if config.theme == query.original {
@@ -1658,11 +1701,67 @@ mod tests {
             ("/themes/duplicate", name_form("Night")),
             ("/themes/delete", name_form("Night copy")),
             ("/themes/save?original=Night+copy", form),
+            (
+                "/themes/paste",
+                serde_urlencoded::to_string([("toml", theme::BUILT_IN[0].to_toml())]).unwrap(),
+            ),
         ] {
             let (status, _, _) =
                 post_form(&shelf.app, uri, &body, "https://evil.example", HERE).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
         }
+        assert_eq!(saved_config(&shelf), before);
+    }
+
+    fn paste_form(text: &str) -> String {
+        serde_urlencoded::to_string([("toml", text)]).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_theme_copied_as_toml_pastes_back_under_a_free_name() {
+        let shelf = shelf();
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("Night")).await;
+        let page = local_get(&shelf.app, "/themes?edit=Night+copy").await;
+        assert!(
+            page.contains("[[themes]]\nname = &quot;Night copy&quot;\nbg = &quot;#111316&quot;"),
+            "{page}"
+        );
+
+        let copied = saved_config(&shelf).themes[0].to_toml();
+        let (status, location, _) =
+            themes_post(&shelf.app, "/themes/paste", &paste_form(&copied)).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location, "/themes?edit=Night+copy+copy");
+
+        let two = "[[themes]]\nname = \"Example\"\n[[themes]]\nname = \"example\"\nindent = 2.0\n";
+        themes_post(&shelf.app, "/themes/paste", &paste_form(two)).await;
+        let page = local_get(&shelf.app, "/themes").await;
+        assert!(page.contains("Added Example, example copy."), "{page}");
+
+        let config = saved_config(&shelf);
+        let names: Vec<&str> = config.themes.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Night copy", "Night copy copy", "Example", "example copy"]
+        );
+        assert_eq!(config.themes[1].bg, theme::BUILT_IN[4].bg);
+        assert_eq!(config.themes[3].indent, 2.0);
+        assert_eq!(config.themes[3].bg, theme::BUILT_IN[0].bg);
+    }
+
+    #[tokio::test]
+    async fn a_pasted_mistake_comes_back_as_pasted() {
+        let shelf = shelf();
+        let before = saved_config(&shelf);
+        let text = "[[themes]]\nname = \"Mine\"\naccent = \"red\"\n";
+        let (status, _, page) = themes_post(&shelf.app, "/themes/paste", &paste_form(text)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            page.contains("Mine: Accent is not a color like #12ab34."),
+            "{page}"
+        );
+        assert!(page.contains(r#"<details class="paste" open>"#), "{page}");
+        assert!(page.contains("accent = &quot;red&quot;"), "{page}");
         assert_eq!(saved_config(&shelf), before);
     }
 

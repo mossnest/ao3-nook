@@ -107,7 +107,7 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
 
 .filters input, .filters select, .filters button,
 .jump input, .jump button,
-input[type="search"], input[type="text"], input[type="number"], select, button, .button {
+input[type="search"], input[type="text"], input[type="number"], select, textarea, button, .button {
   font: inherit;
   line-height: 1.4; /* A little less than the text, so controls stay compact. */
   color: var(--text);
@@ -282,6 +282,13 @@ dl.work-tags dd { margin: 0; }
 .theme-form input[type="color"] { width: 2.2rem; height: 1.6rem; padding: 0; border: 1px solid var(--border); background: none; }
 .theme-form .note { margin: 0 0 0.5rem; font-size: 0.85rem; }
 .theme-form .actions { display: flex; gap: 1rem; align-items: center; }
+
+/* Copy and paste a theme as TOML. */
+.paste, .as-toml { margin: 1rem 0; }
+.paste summary, .as-toml summary { cursor: pointer; color: var(--accent); }
+.paste .field, .as-toml .field { display: flex; flex-direction: column; align-items: stretch; gap: 0.4rem; margin: 0.5rem 0; }
+.paste .field span, .as-toml .field span { color: var(--muted); font-size: 0.85rem; }
+.paste textarea, .as-toml textarea { font-family: ui-monospace, monospace; font-size: 0.85rem; resize: vertical; }
 
 /* The preview takes the edited theme's variables from its own style attribute. */
 .preview {
