@@ -5,14 +5,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 use super::{SECTIONS, Section, TagListQuery, WorkListQuery};
 use crate::database::{Dir, RatingFilter, TagCount, TagRef, Work, WorkItem, WorkSort};
 use crate::parser::TagKind;
-
-const THEMES: [(&str, &str); 5] = [
-    ("paper", "Paper"),
-    ("white", "White"),
-    ("sepia", "Sepia"),
-    ("ao3", "AO3"),
-    ("night", "Night"),
-];
+use crate::theme;
 
 /// The tag lists shown above a work, in order.
 const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
@@ -25,12 +18,13 @@ const WORK_TAG_GROUPS: [(&str, TagKind); 7] = [
     ("Additional Tags", TagKind::Additional),
 ];
 
-fn layout(title: &str, content: Markup) -> Markup {
-    layout_in(Some("en"), title, content)
+/// `theme` is the theme in use, marked in the Appearance panel.
+fn layout(theme: Option<&str>, title: &str, content: Markup) -> Markup {
+    layout_in(Some("en"), theme, title, content)
 }
 
 /// A page in `lang`. Without one, the browser detects the language from the text.
-fn layout_in(lang: Option<&str>, title: &str, content: Markup) -> Markup {
+fn layout_in(lang: Option<&str>, theme: Option<&str>, title: &str, content: Markup) -> Markup {
     html! {
         (DOCTYPE)
         html lang=[lang] {
@@ -39,8 +33,8 @@ fn layout_in(lang: Option<&str>, title: &str, content: Markup) -> Markup {
                 meta name="viewport" content="width=device-width, initial-scale=1";
                 title { (title) " · AO3-Nook" }
                 link rel="stylesheet" href="/static/style.css";
-                // Loaded before the page is drawn so the saved theme does not flash.
-                script src="/static/settings.js" {}
+                link rel="stylesheet" href="/theme.css";
+                script src="/static/settings.js" defer {}
             }
             body {
                 header class="site-header" {
@@ -52,7 +46,7 @@ fn layout_in(lang: Option<&str>, title: &str, content: Markup) -> Markup {
                         a href="/random" { "Random" }
                         a href="/manage" { "Manage" }
                     }
-                    (appearance())
+                    (appearance(theme))
                 }
                 main { (content) }
             }
@@ -60,45 +54,36 @@ fn layout_in(lang: Option<&str>, title: &str, content: Markup) -> Markup {
     }
 }
 
-fn appearance() -> Markup {
+/// Picking a theme saves it for every page. The script switches without a reload.
+fn appearance(current: Option<&str>) -> Markup {
     html! {
         details class="appearance" {
             summary title="Appearance" { "Aa" }
-            div class="panel" {
-                div class="row" {
-                    span { "Theme" }
-                    div class="themes" {
-                        @for (id, name) in THEMES {
-                            button type="button" class="swatch" data-theme-choice=(id)
-                                aria-label=(name) title=(name) {}
-                        }
+            form class="panel themes" method="post" action="/theme" {
+                @for theme in &theme::BUILT_IN {
+                    @let colors = &theme.colors;
+                    button type="submit" name="name" value=(theme.name)
+                        aria-pressed=(if current == Some(theme.name) { "true" } else { "false" }) {
+                        span class="swatch" style={
+                            "background: linear-gradient(135deg, " (colors.bg) " 50%, "
+                            (colors.accent) " 50%)"
+                        } {}
+                        (theme.name)
                     }
                 }
-                div class="reading-controls" {
-                    (slider("Width", "width"))
-                    (slider("Spacing", "spacing"))
-                }
-                button type="button" class="reset" { "Reset" }
             }
         }
     }
 }
 
-fn slider(label: &str, setting: &str) -> Markup {
-    html! {
-        label class="row" {
-            span { (label) }
-            input type="range" min="0" max="2" step="1" data-setting=(setting);
-        }
-    }
-}
-
+/// A page shown from anywhere, even before the theme is known.
 pub fn message(text: &str) -> Markup {
-    layout("Message", html! { p class="empty" { (text) } })
+    layout(None, "Message", html! { p class="empty" { (text) } })
 }
 
-pub fn no_works() -> Markup {
+pub fn no_works(theme: &str) -> Markup {
     layout(
+        Some(theme),
         "Message",
         html! {
             p class="empty" {
@@ -118,6 +103,7 @@ pub struct ListedFolder {
 /// The library folders, an index button, the port, the paths and counts from
 /// `stat`, and the version.
 pub fn manage(
+    theme: &str,
     folders: &[ListedFolder],
     facts: &[(String, String)],
     notice: Option<&str>,
@@ -125,6 +111,7 @@ pub fn manage(
     port: u16,
 ) -> Markup {
     layout(
+        Some(theme),
         "Manage",
         html! {
             div class="manage" {
@@ -205,9 +192,16 @@ pub fn manage(
 }
 
 /// The shelf: search, filters, and a page of works.
-pub fn home(works: &[WorkItem], total: i64, query: &WorkListQuery, page_size: i64) -> Markup {
+pub fn home(
+    theme: &str,
+    works: &[WorkItem],
+    total: i64,
+    query: &WorkListQuery,
+    page_size: i64,
+) -> Markup {
     let text = query.q.trim();
     layout(
+        Some(theme),
         "Home",
         html! {
             (work_filters("/", query))
@@ -231,6 +225,7 @@ pub fn home(works: &[WorkItem], total: i64, query: &WorkListQuery, page_size: i6
 }
 
 pub fn tag_index(
+    theme: &str,
     section: Section,
     tags: &[TagCount],
     total: i64,
@@ -240,6 +235,7 @@ pub fn tag_index(
     let path = format!("/{}", section.plural);
     let text = query.q.trim();
     layout(
+        Some(theme),
         section.title,
         html! {
             h1 { (section.title) }
@@ -269,6 +265,7 @@ pub fn tag_index(
 }
 
 pub fn tag_works(
+    theme: &str,
     section: Section,
     tag: &TagRef,
     works: &[WorkItem],
@@ -279,6 +276,7 @@ pub fn tag_works(
     let path = format!("/{}/{}", section.singular, tag.id);
     let heading = format!("{}: {}", section_label(&section), tag.name);
     layout(
+        Some(theme),
         &heading,
         html! {
             h1 { (heading) }
@@ -297,6 +295,7 @@ pub fn tag_works(
 /// The reader: chapter `position` (counted from 1) of the work. `titles` has every
 /// chapter's title. The notes and the chapter's `html` are put in as they are.
 pub fn work(
+    theme: &str,
     work: &Work,
     tags: &[TagRef],
     titles: &[String],
@@ -327,6 +326,7 @@ pub fn work(
 
     layout_in(
         lang,
+        Some(theme),
         &work.title,
         html! {
             article class="reader" {

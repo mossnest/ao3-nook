@@ -13,7 +13,9 @@ GET  /authors  /author/<id>
 GET  /fandoms  /fandom/<id>  /relationships  /relationship/<id>
 GET  /characters  /character/<id>  /tags  /tag/<id>
 GET  /manage                               this computer only
-POST /manage/add  /manage/remove  /manage/index       this computer only
+POST /manage/add  /manage/remove  /manage/index  /manage/port   this computer only
+POST /theme                                save the theme, this computer only
+GET  /theme.css                            the theme in use, as CSS variables
 GET  /static/style.css  settings.js
 ```
 
@@ -53,7 +55,7 @@ The files are your own, but their contents are untrusted. The server also assume
 - Pages are built with `maud`, which escapes text. Titles, tags, and other text from the files always go through it, never glued into HTML by hand.
 - Chapter HTML is stored and shown unchanged. The policy below is what stops it from running anything.
 - Every page is sent with `Content-Security-Policy: script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-src 'none'`. So the app's own script is a separate file, never inline. (`form-action 'self'` and not `'none'`, because the app's own forms need it.)
-- **This computer only.** Manage answers only a client on this computer. A form posted from another site is refused: the `Origin` must match the `Host`, and `Sec-Fetch-Site` must say same origin.
+- **This computer only.** Manage, and saving the theme, answer only a client on this computer. A form posted from another site is refused: the `Origin` must match the `Host`, and `Sec-Fetch-Site` must say same origin.
 - **Host names.** A page on another site can make its own name point to `127.0.0.1` (DNS rebinding) and then read the shelf as if it were that site. Its requests still carry its own name in `Host`. A request whose `Host` is not `localhost`, `127.0.0.1`, or `[::1]` is refused. A request with no `Host` comes from a program, not a browser, and is let through.
 - `serve` listens on `127.0.0.1` only. There is no option to change it and no login. From another computer, forward the port: `ssh -L 7600:127.0.0.1:7600 user@this-computer`, then open `http://127.0.0.1:7600` there. The tunnel arrives as this computer, so it can also open Manage.
 - A reverse proxy on this computer looks like this computer to the server. Do not put one in front of it unless Manage is meant to be reachable through it.

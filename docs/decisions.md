@@ -69,7 +69,11 @@ A wrong index version means `reset` and `index`, which takes a minute. A migrati
 
 ## Server-rendered pages, one small script
 
-The pages are HTML and CSS from `maud`. The script only adds comfort: the Appearance panel and a few keys. Everything important works without it. It is plain JavaScript in one file, so there is no build step. The strict Content-Security-Policy follows from that: no inline script is ever needed.
+The pages are HTML and CSS from `maud`. The script only adds comfort: switching themes in place and a few keys. Everything important works without it. It is plain JavaScript in one file, so there is no build step. The strict Content-Security-Policy follows from that: no inline script is ever needed.
+
+## Themes are named values, kept in the config
+
+A theme is a fixed set of named colors and sizes, not CSS, as in terminal emulators and e-book readers. The theme in use is in `config.toml`, not in the browser: a browser keeps saved settings per address, port included, so a change of port lost them, and each browser had its own. The server serves the theme as `/theme.css`, so it shows before the page is drawn, with no script. Being on this computer, as for Manage, is what lets a page change it.
 
 ## One search box on the shelf
 

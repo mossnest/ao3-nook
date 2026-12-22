@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The theme is saved in `config.toml`, so it is the same in every browser and after a change of port. The Appearance panel lists the themes by name. Width and Spacing are part of the theme for now.
+
 ### Fixed
 
 - A work that is not in English is no longer marked as English, so the browser's translator offers to translate it.

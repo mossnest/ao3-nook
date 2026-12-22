@@ -6,6 +6,7 @@ mod maintenance;
 mod parser;
 mod paths;
 mod server;
+mod theme;
 
 use std::path::PathBuf;
 

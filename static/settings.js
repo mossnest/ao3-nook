@@ -1,81 +1,34 @@
-// Appearance settings: theme, width, and line spacing.
-// They are saved in this browser and apply to every page. The values are set as
-// data-* attributes on <html> and style.css does the rest.
+// Picking a theme in the Appearance panel saves it and switches without a reload.
+// Without this script the form posts and the page comes back.
 // It also focuses Search on `/`, and turns pages and chapters with the arrow keys.
 (() => {
-  const KEY = "ao3-nook-appearance";
-  const defaults = { theme: "paper", width: "1", spacing: "1" };
-  const allowed = {
-    theme: new Set(["paper", "white", "sepia", "ao3", "night"]),
-    width: new Set(["0", "1", "2"]),
-    spacing: new Set(["0", "1", "2"]),
-  };
-  const root = document.documentElement;
-
-  const readSaved = () => {
-    try {
-      const parsed = JSON.parse(localStorage.getItem(KEY));
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      return {};
-    }
-  };
-
-  // Keep only known, valid values; anything else falls back to the default.
-  const saved = readSaved();
-  let settings = Object.fromEntries(
-    Object.entries(defaults).map(([name, fallback]) => [
-      name,
-      allowed[name].has(saved[name]) ? saved[name] : fallback,
-    ]),
-  );
-
-  const apply = () => {
-    for (const [name, value] of Object.entries(settings)) {
-      root.dataset[name] = value;
-    }
-  };
-  apply(); // Runs before the page is drawn, so the theme does not flash.
-
   document.addEventListener("DOMContentLoaded", () => {
-    const themeButtons = document.querySelectorAll("[data-theme-choice]");
-    const sliders = document.querySelectorAll("input[data-setting]");
-
-    const show = () => {
-      for (const button of themeButtons) {
-        button.setAttribute("aria-pressed", String(button.dataset.themeChoice === settings.theme));
+    const themes = document.querySelector("form.themes");
+    themes?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const choice = event.submitter;
+      const response = await fetch(themes.action, {
+        method: "POST",
+        body: new URLSearchParams({ name: choice.value }),
+        redirect: "manual",
+      });
+      if (response.type !== "opaqueredirect" && !response.ok) return;
+      // The old theme stays until the new one has loaded, so nothing flashes.
+      const old = document.querySelector('link[href^="/theme.css"]');
+      const link = old.cloneNode();
+      link.href = `/theme.css?${Date.now()}`;
+      link.addEventListener("load", () => old.remove());
+      old.after(link);
+      for (const button of themes.querySelectorAll("button")) {
+        button.setAttribute("aria-pressed", String(button === choice));
       }
-      for (const slider of sliders) {
-        slider.value = settings[slider.dataset.setting];
-      }
-    };
-
-    const change = (changes) => {
-      settings = { ...settings, ...changes };
-      try {
-        localStorage.setItem(KEY, JSON.stringify(settings));
-      } catch {
-        // Storage can be disabled or full; still apply for this page view.
-      }
-      apply();
-      show();
-    };
-
-    for (const button of themeButtons) {
-      button.addEventListener("click", () => change({ theme: button.dataset.themeChoice }));
-    }
-    for (const slider of sliders) {
-      slider.addEventListener("input", () => change({ [slider.dataset.setting]: slider.value }));
-    }
-    document.querySelector(".appearance .reset").addEventListener("click", () => change(defaults));
+    });
 
     // Close the panel when clicking elsewhere.
     const panel = document.querySelector(".appearance");
     document.addEventListener("click", (event) => {
       if (!panel.contains(event.target)) panel.open = false;
     });
-
-    show();
 
     // The index request can take a while. Say so until the result comes back.
     document.querySelector("form.index")?.addEventListener("submit", (event) => {

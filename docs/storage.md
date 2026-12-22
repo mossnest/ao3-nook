@@ -11,7 +11,7 @@ One SQLite file and one config file. See the [table in design.md](design.md#what
 
 `directories` picks the folders. On Linux, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` move them. On Windows and macOS they do not, so a test or a trial run there needs another way to point at other folders.
 
-`config.toml` has `dirs` (the folder list) and `port`. Nothing else. An old `host` setting is ignored. Folders are stored as absolute paths. `add` requires the folder to exist. `remove` does not, so you can drop a folder you already deleted.
+`config.toml` has `dirs` (the folder list), `port`, and `theme` (the name of the theme in use; an unknown name is Paper). Nothing else. An old `host` setting is ignored. Folders are stored as absolute paths. `add` requires the folder to exist. `remove` does not, so you can drop a folder you already deleted.
 
 Nothing here needs a backup. The database can always be rebuilt from your files.
 

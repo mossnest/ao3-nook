@@ -1,70 +1,5 @@
-/* ---- Themes ----
-   Chosen with data-theme on <html> (see settings.js). Paper is the default. */
-
-:root,
-:root[data-theme="paper"] {
-  color-scheme: light;
-  --bg: #fbf8f1;
-  --surface: #f3eee3;
-  --text: #2b2a27;
-  --muted: #7a756b;
-  --border: #ddd6c6;
-  --accent: #8a3b2f;
-}
-
-:root[data-theme="white"] {
-  color-scheme: light;
-  --bg: #ffffff;
-  --surface: #f4f5f7;
-  --text: #1c1c1e;
-  --muted: #6b7078;
-  --border: #dfe1e5;
-  --accent: #1a5fb4;
-}
-
-:root[data-theme="sepia"] {
-  color-scheme: light;
-  --bg: #f4ecd8;
-  --surface: #ebe1c7;
-  --text: #5b4636;
-  --muted: #8d7a66;
-  --border: #d9cba9;
-  --accent: #96512a;
-}
-
-/* White page, dark red links, and the red header bar. */
-:root[data-theme="ao3"] {
-  color-scheme: light;
-  --bg: #ffffff;
-  --surface: #f2f2f2;
-  --text: #222222;
-  --muted: #555555;
-  --border: #cccccc;
-  --accent: #900;
-}
-
-:root[data-theme="night"] {
-  color-scheme: dark;
-  --bg: #111316;
-  --surface: #1a1d21;
-  --text: #c5c9cf;
-  --muted: #858b94;
-  --border: #2a2e34;
-  --accent: #7fa8d8;
-}
-
-/* ---- Reading settings ----
-   Three steps each, chosen with data-width / data-spacing. Both apply to every page.
-   There is no text size: use the zoom of the browser. */
-
-:root {
-  --width: 52.5rem;
-  --spacing: 1.5;
-}
-:root[data-width="0"] { --width: 42rem; }
-:root[data-width="2"] { --width: 65.625rem; }
-:root[data-spacing="0"] { --spacing: 1.25; }
-:root[data-spacing="2"] { --spacing: 2; }
+/* The colors, --width, and --spacing come from the theme in use, in /theme.css
+   (see src/theme.rs). There is no text size: use the zoom of the browser. */
 
 /* ---- Page ---- */
 
@@ -100,22 +35,14 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
   align-items: center;
   gap: 0.5rem 1.25rem;
   padding: 0.6rem 1rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--header-border);
 }
 .brand, .site-header nav a { font-size: 0.9rem; }
-.brand { font-weight: 700; color: var(--text); text-decoration: none; }
+.brand { font-weight: 700; color: var(--header-text); text-decoration: none; }
 .site-header nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; flex: 1; }
-.site-header nav a { color: var(--muted); text-decoration: none; }
-.site-header nav a:hover { color: var(--accent); }
-
-/* The red header bar, with light text on it. */
-:root[data-theme="ao3"] .site-header { background: #900; border-bottom-color: #700; }
-:root[data-theme="ao3"] .brand,
-:root[data-theme="ao3"] .site-header nav a,
-:root[data-theme="ao3"] .appearance summary { color: #fff; border-color: rgb(255 255 255 / 0.7); }
-:root[data-theme="ao3"] .site-header nav a:hover,
-:root[data-theme="ao3"] .appearance[open] summary { color: #fff; }
+.site-header nav a { color: var(--header-muted); text-decoration: none; }
+.site-header nav a:hover { color: var(--header-text); text-decoration: underline; }
 
 /* ---- Appearance panel ---- */
 
@@ -124,53 +51,46 @@ h2 { font-size: 1.15rem; margin: 2rem 0 0.5rem; }
   cursor: pointer;
   list-style: none;
   padding: 0.15rem 0.6rem;
-  border: 1px solid var(--border);
+  border: 1px solid color-mix(in srgb, var(--header-muted) 50%, transparent);
   border-radius: 0.4rem;
-  color: var(--muted);
+  color: var(--header-muted);
   font-family: Georgia, serif;
   user-select: none;
 }
 .appearance summary::-webkit-details-marker { display: none; }
-.appearance[open] summary { color: var(--accent); border-color: var(--accent); }
+.appearance[open] summary { color: var(--header-text); border-color: var(--header-text); }
 
 .appearance .panel {
   position: absolute;
   right: 0;
   z-index: 10;
-  width: 16rem;
+  width: 12rem;
   margin-top: 0.5rem;
-  padding: 0.75rem 1rem;
+  padding: 0.5rem;
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: 0.6rem;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
 }
-.appearance .row {
+
+.themes { display: flex; flex-direction: column; gap: 0.25rem; }
+.themes button {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin: 0.5rem 0;
-  font-size: 0.9rem;
+  gap: 0.6rem;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border-color: transparent;
 }
-.appearance input[type="range"] { width: 8rem; accent-color: var(--accent); }
-.appearance .reset { margin-top: 0.25rem; width: 100%; }
-
-.themes { display: flex; gap: 0.4rem; }
+.themes button:hover { border-color: var(--border); }
+.themes button[aria-pressed="true"] { border-color: var(--accent); }
 .swatch {
-  width: 1.6rem;
-  height: 1.6rem;
-  padding: 0;
-  border: 2px solid var(--border);
+  width: 1.2rem;
+  height: 1.2rem;
+  border: 1px solid var(--border);
   border-radius: 50%;
-  cursor: pointer;
 }
-.swatch[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
-.swatch[data-theme-choice="paper"] { background: #fbf8f1; }
-.swatch[data-theme-choice="white"] { background: #ffffff; }
-.swatch[data-theme-choice="sepia"] { background: #f4ecd8; }
-.swatch[data-theme-choice="ao3"] { background: #900; }
-.swatch[data-theme-choice="night"] { background: #111316; }
 
 /* ---- Forms and buttons ---- */
 

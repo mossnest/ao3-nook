@@ -65,7 +65,7 @@ Rust, edition 2024. Building needs a C compiler, because SQLite is compiled in.
 | Errors | `anyhow` |
 | Logging | `tracing` + `tracing-subscriber` |
 
-The modules are flat: CLI (`main`), `paths`, `config`, `epub`, `parser`, `indexer`, `database`, `maintenance`, `server`. No plugins, no "any media type" layer, no repository layer.
+The modules are flat: CLI (`main`), `paths`, `config`, `epub`, `parser`, `indexer`, `database`, `maintenance`, `server`, `theme`. No plugins, no "any media type" layer, no repository layer.
 
 The web UI is server-rendered HTML, CSS, and one small script. No frontend framework, no JSON API. `static/*` is compiled into the binary (`include_str!`), so there is nothing to install next to it.
 
@@ -99,8 +99,7 @@ ao3-nook serve
 | --- | --- | --- | --- | --- |
 | Downloaded files | your folders | yes | untouched | read only |
 | Works, chapters, tags | `nook.sqlite` | no | deleted | changed files only |
-| Folder list, port | `config.toml` | yes | untouched | read |
-| Appearance settings | the browser | the browser | untouched | untouched |
+| Folder list, port, theme | `config.toml` | yes | untouched | read |
 
 After `reset` and `index`, the shelf looks the same. Work ids start again, so a bookmark to `/works/<id>` may point elsewhere or give a 404. "Added" order starts again too.
 
@@ -119,5 +118,5 @@ Downloader, AO3 API, images as first-class objects, TXT input, OPDS and other se
 - **Entire work.** An option, like AO3's, to read every chapter on one page.
 - EPUB export.
 - Personal tags and notes. This data cannot be rebuilt from the files, so it needs its own file and a rule for keeping it when a file disappears.
-- Static export of the index, workskin CSS, reader settings in the config, tag aliases.
+- Static export of the index, workskin CSS, tag aliases.
 - CI that also runs the tests on Windows and macOS (release builds already do).

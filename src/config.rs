@@ -1,4 +1,4 @@
-//! `config.toml`: the folder list and the port `serve` listens on.
+//! `config.toml`: the folder list, the port `serve` listens on, and the theme.
 //! The server binds to this computer only.
 
 use std::fs;
@@ -6,6 +6,8 @@ use std::path::{self, Path, PathBuf};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+
+use crate::theme;
 
 /// `serve` listens here and nowhere else.
 pub const HOST: &str = "127.0.0.1";
@@ -15,6 +17,8 @@ pub const HOST: &str = "127.0.0.1";
 pub struct Config {
     pub dirs: Vec<PathBuf>,
     pub port: u16,
+    /// The name of the theme in use. An unknown name is the default theme.
+    pub theme: String,
 }
 
 impl Default for Config {
@@ -22,6 +26,7 @@ impl Default for Config {
         Self {
             dirs: Vec::new(),
             port: 7600,
+            theme: theme::BUILT_IN[0].name.to_string(),
         }
     }
 }
@@ -84,6 +89,7 @@ mod tests {
         let config = Config {
             dirs: vec![PathBuf::from("/some/where")],
             port: 9000,
+            theme: "Night".to_string(),
         };
         config.save(&path).unwrap();
         let saved = fs::read_to_string(&path).unwrap();

@@ -1,6 +1,6 @@
 # Reader: the work page and the Appearance settings
 
-The reader is server-rendered and works without JavaScript. `settings.js` adds the Appearance panel and a few keys. It is checked by hand (see the end of this document).
+The reader is server-rendered and works without JavaScript. `settings.js` switches themes in place and adds a few keys. It is checked by hand (see the end of this document).
 
 ## The work page
 
@@ -28,13 +28,13 @@ A chapter with no title is called "Chapter N", in the list and above its text.
 
 ## Appearance
 
-A panel in the header, opened with `Aa`. The choices are saved in the browser (`localStorage`) and set as `data-*` attributes on `<html>`. `settings.js` applies the saved ones in `<head>`, before the page is drawn, so the theme does not flash. `style.css` does the rest. Every setting covers the whole site, as if every page were the reader. An unknown saved value or setting is ignored. There is no text size: text is 1rem, and the zoom of the browser changes it for the whole page.
+A panel in the header, opened with `Aa`, lists the themes: Paper (the default), White, Sepia, AO3, and Night. The one in use is marked. Picking one saves its name as `theme` in `config.toml`, so it is the same in every browser and after a change of port. It covers every page.
 
-| Setting | Choices |
-| --- | --- |
-| Theme | Paper (default), White, Sepia, AO3, Night |
-| Width | 42, 52.5 (default), and 65.625 rem: about 84, 105, and 131 characters per line |
-| Spacing | line height 1.25, 1.5 (default, as on AO3), and 2. Buttons and inputs keep their own line height. |
+A theme is a set of named values (see `src/theme.rs`): the page's colors (background, surface, text, muted text, border, and accent), the header's colors (background, text, links, and border), the width of the text, and the line height. Every built-in theme has a width of 52.5 rem (about 105 characters per line) and a line height of 1.5, as on AO3. Buttons and inputs keep their own line height.
+
+Every page links `/theme.css`, which the server builds from the theme in use, as CSS variables. `style.css` does the rest. A stylesheet is loaded before the page is drawn, so the theme does not flash, even with the script off. Without the script, picking a theme posts the form and the page comes back. With it, the theme switches in place and the panel stays open.
+
+There is no text size: text is 1rem, and the zoom of the browser changes it for the whole page.
 
 ## Other keys
 
@@ -46,7 +46,7 @@ A panel in the header, opened with `Aa`. The choices are saved in the browser (`
 
 `cargo test` does not run the script. Before a release, open a work with several chapters and the shelf with more than one page.
 
-1. Each theme and each width and spacing step changes the page, including the shelf. Reload keeps them. Reset returns the defaults. The theme does not flash on load.
+1. Each theme changes the page, including the header and the shelf, and the panel marks it. Another page and a reload keep it. The theme does not flash on load. With the script off, picking a theme comes back to the same page in that theme.
 2. `/` focuses Search on the shelf, tag lists, and tag pages. It does nothing while a field has the focus.
 3. ← and → turn the pager on the shelf, and the chapters on a work.
 4. The chapter list opens and closes with the script off, and each link goes to its chapter.

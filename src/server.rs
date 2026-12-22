@@ -24,6 +24,7 @@ use tracing::{debug, error, info};
 use crate::config::{self, Config};
 use crate::database::{self, Dir, Filter, RatingFilter, TagSort, WorkSort};
 use crate::parser::TagKind;
+use crate::theme::{self, Theme};
 
 struct AppState {
     conn: Mutex<Connection>,
@@ -227,7 +228,8 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
         .route(
             "/static/settings.js",
             get(|| async { asset("text/javascript", SETTINGS_JS) }),
-        );
+        )
+        .route("/theme.css", get(theme_css));
     for section in SECTIONS {
         router = router
             .route(
@@ -239,8 +241,9 @@ fn router(conn: Connection, config_path: PathBuf, db_path: PathBuf) -> Router {
                 get(move |state, id, query| tag_works(state, id, query, section)),
             );
     }
-    // Changes to the library folders are made from this computer.
+    // Changes to the config are made from this computer.
     let local = Router::new()
+        .route("/theme", axum::routing::post(choose_theme))
         .route("/manage", get(manage_page))
         .route("/manage/add", axum::routing::post(manage_add))
         .route("/manage/remove", axum::routing::post(manage_remove))
@@ -270,6 +273,64 @@ async fn finish(request: Request, next: Next) -> Response {
 
 fn db(state: &Shared) -> MutexGuard<'_, Connection> {
     state.conn.lock().expect("database lock poisoned")
+}
+
+/// The theme in use. The config is read on each request, so a change made
+/// elsewhere shows on the next page.
+fn current_theme(state: &Shared) -> Result<&'static Theme> {
+    Ok(theme::find(&Config::load(&state.config_path)?.theme))
+}
+
+/// Linked from every page, so the theme shows before the page is drawn.
+async fn theme_css(State(state): State<Shared>) -> Result<Response, AppError> {
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/css; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        current_theme(&state)?.css(),
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+struct ThemeForm {
+    name: String,
+}
+
+/// Saves the theme, then goes back to the page it was picked on.
+async fn choose_theme(
+    State(state): State<Shared>,
+    headers: HeaderMap,
+    Form(form): Form<ThemeForm>,
+) -> Result<Response, AppError> {
+    if !posted_from_here(&headers) {
+        return Ok(forbidden());
+    }
+    if !theme::BUILT_IN.iter().any(|theme| theme.name == form.name) {
+        return Ok((StatusCode::BAD_REQUEST, pages::message("Unknown theme.")).into_response());
+    }
+    let mut config = Config::load(&state.config_path)?;
+    if config.theme != form.name {
+        config.theme = form.name;
+        config.save(&state.config_path)?;
+    }
+    Ok(Redirect::to(&page_before(&headers)).into_response())
+}
+
+/// The path of the page this request came from, if it was on this site.
+fn page_before(headers: &HeaderMap) -> String {
+    let header = |name| {
+        headers
+            .get(name)
+            .and_then(|value: &HeaderValue| value.to_str().ok())
+    };
+    header(header::REFERER)
+        .zip(header(header::HOST))
+        .and_then(|(referer, host)| referer.strip_prefix(&format!("http://{host}")))
+        .filter(|path| path.starts_with('/') && !path.starts_with("//"))
+        .unwrap_or("/")
+        .to_string()
 }
 
 fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
@@ -417,7 +478,14 @@ async fn manage_page(
     let indexing = state.indexing.load(Ordering::Acquire);
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        pages::manage(&folders, &facts, notice.as_deref(), indexing, config.port),
+        pages::manage(
+            theme::find(&config.theme).name,
+            &folders,
+            &facts,
+            notice.as_deref(),
+            indexing,
+            config.port,
+        ),
     )
         .into_response())
 }
@@ -583,14 +651,20 @@ async fn home(
             database::list_works(&conn, filter, query.sort, query.dir, PAGE_SIZE, offset)?,
         )
     };
-    Ok(pages::home(&works, total, &query, PAGE_SIZE))
+    Ok(pages::home(
+        current_theme(&state)?.name,
+        &works,
+        total,
+        &query,
+        PAGE_SIZE,
+    ))
 }
 
 async fn random(State(state): State<Shared>) -> Result<Response, AppError> {
     let id = database::random_work_id(&db(&state))?;
     Ok(match id {
         Some(id) => Redirect::to(&format!("/works/{id}")).into_response(),
-        None => pages::no_works().into_response(),
+        None => pages::no_works(current_theme(&state)?.name).into_response(),
     })
 }
 
@@ -615,6 +689,7 @@ async fn tag_index(
         (total, tags)
     };
     Ok(pages::tag_index(
+        current_theme(&state)?.name,
         section,
         &tags,
         total,
@@ -642,7 +717,8 @@ async fn tag_works(
         let works = database::list_works(&conn, filter, query.sort, query.dir, PAGE_SIZE, offset)?;
         (tag, total, works)
     };
-    Ok(pages::tag_works(section, &tag, &works, total, &query, PAGE_SIZE).into_response())
+    let theme = current_theme(&state)?.name;
+    Ok(pages::tag_works(theme, section, &tag, &works, total, &query, PAGE_SIZE).into_response())
 }
 
 /// The reader: one chapter of a work, from the database. The original file is not opened.
@@ -659,7 +735,8 @@ async fn work(State(state): State<Shared>, id: i64, position: usize) -> Result<R
         let tags = database::work_tags(&conn, id)?;
         (work, html, titles, tags)
     };
-    Ok(pages::work(&work, &tags, &titles, position, &html).into_response())
+    let theme = current_theme(&state)?.name;
+    Ok(pages::work(theme, &work, &tags, &titles, position, &html).into_response())
 }
 
 /// The original file: HTML in a sandbox so it cannot run scripts, an EPUB as a download.
@@ -1136,12 +1213,87 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_appearance_panel_has_no_text_size() {
+    async fn the_appearance_panel_lists_the_themes_and_marks_the_one_in_use() {
         let shelf = shelf();
         let (_, _, body) = get(&shelf.app, "/").await;
         assert!(!body.contains("Text size"), "{body}");
-        assert!(body.contains(r#"data-setting="width""#), "{body}");
-        assert!(body.contains(r#"data-setting="spacing""#), "{body}");
+        assert!(body.contains(r#"href="/theme.css""#), "{body}");
+        for theme in &theme::BUILT_IN {
+            let pressed = theme.name == "Paper";
+            assert!(
+                body.contains(&format!(
+                    r#"value="{}" aria-pressed="{pressed}""#,
+                    theme.name
+                )),
+                "{}: {body}",
+                theme.name
+            );
+        }
+    }
+
+    async fn choose(app: &Router, name: &str, origin: &str, referer: &str) -> (StatusCode, String) {
+        let request = Request::post("/theme")
+            .header(header::HOST, "127.0.0.1:7600")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::ORIGIN, origin)
+            .header(header::REFERER, referer)
+            .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 9))))
+            .body(Body::from(format!("name={name}")))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let location = response
+            .headers()
+            .get(header::LOCATION)
+            .map_or("", |value| value.to_str().unwrap())
+            .to_string();
+        (response.status(), location)
+    }
+
+    #[tokio::test]
+    async fn a_chosen_theme_is_saved_and_used_on_every_page() {
+        let shelf = shelf();
+        let (_, headers, css) = get(&shelf.app, "/theme.css").await;
+        assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
+        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+        assert!(css.contains("--bg: #fbf8f1;"), "{css}");
+
+        let here = "http://127.0.0.1:7600";
+        let (status, location) =
+            choose(&shelf.app, "Night", here, &format!("{here}/works/2")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+        assert_eq!(location, "/works/2");
+
+        let (_, _, css) = get(&shelf.app, "/theme.css").await;
+        assert!(css.contains("color-scheme: dark;"), "{css}");
+        assert!(css.contains("--bg: #111316;"), "{css}");
+        let (_, _, page) = get(&shelf.app, "/works/2").await;
+        assert!(
+            page.contains(r#"value="Night" aria-pressed="true""#),
+            "{page}"
+        );
+        let saved = Config::load(&shelf.dir.path().join("config.toml")).unwrap();
+        assert_eq!(saved.theme, "Night");
+    }
+
+    #[tokio::test]
+    async fn choosing_a_theme_refuses_other_sites_and_unknown_themes() {
+        let shelf = shelf();
+        let here = "http://127.0.0.1:7600";
+        let (status, _) = choose(&shelf.app, "Night", "https://evil.example", here).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = choose(&shelf.app, "Nope", here, here).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (_, _, css) = get(&shelf.app, "/theme.css").await;
+        assert!(css.contains("--bg: #fbf8f1;"), "{css}");
+
+        // Back to the page only if it was on this site.
+        for referer in [
+            "https://evil.example/x",
+            "http://127.0.0.1:7600//evil.example",
+        ] {
+            let (_, location) = choose(&shelf.app, "White", here, referer).await;
+            assert_eq!(location, "/", "{referer}");
+        }
     }
 
     #[tokio::test]
