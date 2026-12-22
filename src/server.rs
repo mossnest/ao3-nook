@@ -1473,7 +1473,7 @@ mod tests {
         assert!(body.contains(r#"href="/theme.css""#), "{body}");
         assert!(body.contains(r#"href="/themes""#), "{body}");
         for theme in theme::BUILT_IN.iter() {
-            let pressed = theme.name == "Paper";
+            let pressed = theme.name == "Moss";
             assert!(
                 body.contains(&format!(
                     r#"value="{}" aria-pressed="{pressed}""#,
@@ -1565,7 +1565,7 @@ mod tests {
         let config = saved_config(&shelf);
         let names: Vec<&str> = config.themes.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(names, ["Night copy", "Night copy 2"]);
-        assert_eq!(config.themes[0].bg, theme::BUILT_IN[4].bg);
+        assert_eq!(config.themes[0].bg, theme::find(&[], "Night").bg);
 
         let page = local_get(&shelf.app, "/themes?edit=Night+copy").await;
         assert!(page.contains(r#"id="editor""#), "{page}");
@@ -1595,7 +1595,7 @@ mod tests {
             text_size: 120.0,
             width: 40.0,
             justify: true,
-            ..theme::BUILT_IN[2].clone()
+            ..theme::find(&[], "Sepia").clone()
         };
         let form = serde_urlencoded::to_string(&edited).unwrap();
         let (status, location, _) =
@@ -1668,7 +1668,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn deleting_the_theme_in_use_goes_back_to_paper() {
+    async fn deleting_the_theme_in_use_goes_back_to_the_default() {
         let shelf = shelf();
         themes_post(&shelf.app, "/themes/duplicate", &name_form("Night")).await;
         choose(&shelf.app, "Night copy", HERE, HERE).await;
@@ -1678,12 +1678,12 @@ mod tests {
         assert_eq!(location, "/themes");
         let config = saved_config(&shelf);
         assert!(config.themes.is_empty());
-        assert_eq!(config.theme, "Paper");
+        assert_eq!(config.theme, "Moss");
 
         // Built-in themes are not yours to delete or save over.
         themes_post(&shelf.app, "/themes/delete", &name_form("Night")).await;
         let form = serde_urlencoded::to_string(&theme::BUILT_IN[0]).unwrap();
-        themes_post(&shelf.app, "/themes/save?original=Paper", &form).await;
+        themes_post(&shelf.app, "/themes/save?original=Moss", &form).await;
         assert_eq!(saved_config(&shelf), config);
     }
 
@@ -1744,7 +1744,7 @@ mod tests {
             names,
             ["Night copy", "Night copy copy", "Example", "example copy"]
         );
-        assert_eq!(config.themes[1].bg, theme::BUILT_IN[4].bg);
+        assert_eq!(config.themes[1].bg, theme::find(&[], "Night").bg);
         assert_eq!(config.themes[3].indent, 2.0);
         assert_eq!(config.themes[3].bg, theme::BUILT_IN[0].bg);
     }
@@ -1784,7 +1784,7 @@ mod tests {
             "{page}"
         );
         let (_, _, css) = get(&shelf.app, "/theme.css").await;
-        assert!(css.contains("--bg: #fbf8f1;"), "{css}");
+        assert!(css.contains("--bg: #f5f6f0;"), "{css}");
     }
 
     #[tokio::test]
@@ -1793,7 +1793,7 @@ mod tests {
         let (_, headers, css) = get(&shelf.app, "/theme.css").await;
         assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
         assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
-        assert!(css.contains("--bg: #fbf8f1;"), "{css}");
+        assert!(css.contains("--bg: #f5f6f0;"), "{css}");
 
         let here = "http://127.0.0.1:7600";
         let (status, location) =
@@ -1822,7 +1822,7 @@ mod tests {
         let (status, _) = choose(&shelf.app, "Nope", here, here).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (_, _, css) = get(&shelf.app, "/theme.css").await;
-        assert!(css.contains("--bg: #fbf8f1;"), "{css}");
+        assert!(css.contains("--bg: #f5f6f0;"), "{css}");
 
         // Back to the page only if it was on this site.
         for referer in [

@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 /// Every value is a color (`#rrggbb`), a number within its [`Range`], or a font.
-/// A missing value is Paper's.
+/// A missing value is the default theme's.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
@@ -116,20 +116,38 @@ fn plain(name: &str, [bg, surface, text, muted, border, accent]: [&str; 6]) -> T
     }
 }
 
-const PAPER: [&str; 6] = [
-    "#fbf8f1", "#f3eee3", "#2b2a27", "#7a756b", "#ddd6c6", "#8a3b2f",
-];
+/// The default: a pale lichen page, moss-green links, and a deep moss header bar.
+fn moss(name: &str) -> Theme {
+    Theme {
+        header_bg: "#2f4a2b".to_string(),
+        header_text: "#f1f4ec".to_string(),
+        header_muted: "#c3cfba".to_string(),
+        header_border: "#243a21".to_string(),
+        ..plain(
+            name,
+            [
+                "#f5f6f0", "#eaede3", "#252a23", "#687062", "#d5dacb", "#4a7536",
+            ],
+        )
+    }
+}
 
 impl Default for Theme {
     fn default() -> Self {
-        plain("", PAPER)
+        moss("")
     }
 }
 
 /// The first is the default. They cannot be changed, only copied.
-pub static BUILT_IN: LazyLock<[Theme; 5]> = LazyLock::new(|| {
+pub static BUILT_IN: LazyLock<[Theme; 7]> = LazyLock::new(|| {
     [
-        plain("Paper", PAPER),
+        moss("Moss"),
+        plain(
+            "Paper",
+            [
+                "#fbf8f1", "#f3eee3", "#2b2a27", "#7a756b", "#ddd6c6", "#8a3b2f",
+            ],
+        ),
         plain(
             "White",
             [
@@ -159,6 +177,13 @@ pub static BUILT_IN: LazyLock<[Theme; 5]> = LazyLock::new(|| {
             "Night",
             [
                 "#111316", "#1a1d21", "#c5c9cf", "#858b94", "#2a2e34", "#7fa8d8",
+            ],
+        ),
+        // Warm and dark: a brown-black page, off-white text, and straw links.
+        plain(
+            "Nest",
+            [
+                "#1b1814", "#24201b", "#ddd3c4", "#9a8f80", "#3a342c", "#d4a85a",
             ],
         ),
     ]
@@ -192,7 +217,7 @@ struct Tables {
     themes: Vec<Theme>,
 }
 
-/// Themes pasted as TOML, each one checked. A missing value is Paper's.
+/// Themes pasted as TOML, each one checked. A missing value is the default theme's.
 pub fn parse(text: &str) -> Result<Vec<Theme>, String> {
     let tables: Tables = toml::from_str(text)
         .map_err(|error| format!("This is not a theme in TOML: {}", error.message()))?;
@@ -374,10 +399,10 @@ mod tests {
     }
 
     #[test]
-    fn paper_is_the_default_and_unknown_names_fall_back_to_it() {
+    fn moss_is_the_default_and_unknown_names_fall_back_to_it() {
         assert_eq!(find(&[], "Night").name, "Night");
-        assert_eq!(find(&[], "Nope").name, "Paper");
-        assert_eq!(find(&[], "").name, "Paper");
+        assert_eq!(find(&[], "Nope").name, "Moss");
+        assert_eq!(find(&[], "").name, "Moss");
     }
 
     #[test]
@@ -392,7 +417,9 @@ mod tests {
         let custom = [named("Mine")];
         assert_eq!(
             names(&all(&custom)),
-            ["Paper", "White", "Sepia", "AO3", "Night", "Mine"]
+            [
+                "Moss", "Paper", "White", "Sepia", "AO3", "Night", "Nest", "Mine"
+            ]
         );
         assert_eq!(find(&custom, "Mine").name, "Mine");
     }
@@ -406,9 +433,11 @@ mod tests {
         let custom = [broken, named("night"), named("Mine"), named("MINE")];
         assert_eq!(
             names(&all(&custom)),
-            ["Paper", "White", "Sepia", "AO3", "Night", "Mine"]
+            [
+                "Moss", "Paper", "White", "Sepia", "AO3", "Night", "Nest", "Mine"
+            ]
         );
-        assert_eq!(find(&custom, "Broken").name, "Paper");
+        assert_eq!(find(&custom, "Broken").name, "Moss");
     }
 
     #[test]
@@ -457,7 +486,7 @@ mod tests {
             font: "Noto Serif CJK SC".to_string(),
             justify: true,
             indent: 2.0,
-            ..BUILT_IN[3].clone()
+            ..find(&[], "AO3").clone()
         };
         let css = theme.css();
         for line in [
@@ -476,23 +505,25 @@ mod tests {
         ] {
             assert!(css.contains(line), "{line} in {css}");
         }
-        let paper = find(&[], "Paper").css();
-        assert!(paper.contains("--align: start;"), "{paper}");
-        assert!(paper.contains("--font: system-ui"), "{paper}");
+        let moss = find(&[], "Moss").css();
+        assert!(moss.contains("--align: start;"), "{moss}");
+        assert!(moss.contains("--font: system-ui"), "{moss}");
+        assert!(moss.contains("--header-bg: #2f4a2b;"), "{moss}");
     }
 
     #[test]
-    fn only_night_is_dark() {
+    fn only_night_and_nest_are_dark() {
         for theme in BUILT_IN.iter() {
-            assert_eq!(is_dark(&theme.bg), theme.name == "Night", "{}", theme.name);
+            let dark = matches!(theme.name.as_str(), "Night" | "Nest");
+            assert_eq!(is_dark(&theme.bg), dark, "{}", theme.name);
         }
     }
 
     #[test]
-    fn a_saved_theme_reads_back_and_missing_values_are_papers() {
+    fn a_saved_theme_reads_back_and_missing_values_are_the_defaults() {
         let theme = Theme {
             justify: true,
-            ..BUILT_IN[4].clone()
+            ..find(&[], "Night").clone()
         };
         let text = toml::to_string(&theme).unwrap();
         assert_eq!(toml::from_str::<Theme>(&text).unwrap(), theme);
@@ -515,8 +546,8 @@ mod tests {
             "{text}"
         );
         assert_eq!(parse(&text), Ok(vec![theme.clone()]));
-        let two = format!("{text}\n{}", BUILT_IN[4].to_toml());
-        assert_eq!(parse(&two), Ok(vec![theme, BUILT_IN[4].clone()]));
+        let two = format!("{text}\n{}", find(&[], "Night").to_toml());
+        assert_eq!(parse(&two), Ok(vec![theme, find(&[], "Night").clone()]));
 
         let partial = parse("[[themes]]\nname = \"Mine\"\naccent = \"#123456\"\n").unwrap();
         assert_eq!(partial[0].accent, "#123456");

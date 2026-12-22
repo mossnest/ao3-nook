@@ -97,7 +97,7 @@ mod tests {
             themes: vec![Theme {
                 name: "Mine".to_string(),
                 justify: true,
-                ..theme::BUILT_IN[4].clone()
+                ..theme::find(&[], "Night").clone()
             }],
         };
         config.save(&path).unwrap();

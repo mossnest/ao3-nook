@@ -28,7 +28,7 @@ A chapter with no title is called "Chapter N", in the list and above its text.
 
 ## Appearance
 
-A panel in the header, opened with `Aa`, lists the themes: the built-in ones, Paper (the default), White, Sepia, AO3, and Night, then your own. The one in use is marked. Picking one saves its name as `theme` in `config.toml`, so it is the same in every browser and after a change of port. "Edit themes" opens the Themes page.
+A panel in the header, opened with `Aa`, lists the themes: the built-in ones, Moss (the default), Paper, White, Sepia, AO3, Night, and Nest, then your own. The one in use is marked. Picking one saves its name as `theme` in `config.toml`, so it is the same in every browser and after a change of port. "Edit themes" opens the Themes page.
 
 A theme is a set of named values (see `src/theme.rs`):
 
@@ -41,7 +41,7 @@ Every page links `/theme.css`, which the server builds from the theme in use, as
 
 ### The Themes page
 
-`/themes`, on this computer only, lists every theme. Each can be used or duplicated. The built-in ones cannot be changed: duplicate one to start your own. Your own themes can also be edited and deleted. Deleting the theme in use goes back to Paper.
+`/themes`, on this computer only, lists every theme. Each can be used or duplicated. The built-in ones cannot be changed: duplicate one to start your own. Your own themes can also be edited and deleted. Deleting the theme in use goes back to Moss.
 
 The editor has a field for each value, and a preview of a page header and a chapter beside it. With the script, the preview follows the fields as you type. Without it, the preview shows the saved theme. Renaming is the name field. A name is unique, ignoring case, and at most 40 characters. A value that is out of range comes back with the problem, as typed.
 
@@ -51,7 +51,7 @@ Your themes are saved as `[[themes]]` in `config.toml`. A theme edited there by 
 
 To share a theme or keep it, "Copy as TOML" in the editor shows the saved theme as a `[[themes]]` table, the same as in `config.toml`. The script selects it all when it gets the focus.
 
-"Paste a theme" on the Themes page adds the themes in pasted TOML, one `[[themes]]` table each. A missing value is Paper's, and a name that is taken gets " copy". If anything in the text is wrong, nothing is added: the text comes back with the problem. The first theme added opens in the editor.
+"Paste a theme" on the Themes page adds the themes in pasted TOML, one `[[themes]]` table each. A missing value is Moss's, and a name that is taken gets " copy". If anything in the text is wrong, nothing is added: the text comes back with the problem. The first theme added opens in the editor.
 
 ## Other keys
 
