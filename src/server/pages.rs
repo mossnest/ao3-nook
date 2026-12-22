@@ -669,14 +669,76 @@ fn chapter_nav(work_id: i64, titles: &[String], position: usize) -> Markup {
     }
 }
 
+const NO_WARNINGS: &str = "No Archive Warnings Apply";
+const CHOSE_NOT_TO_WARN: &str = "Creator Chose Not To Use Archive Warnings";
+
+/// One of a work's four symbols: its class, its mark, and what it means.
+struct Symbol {
+    class: &'static str,
+    mark: &'static str,
+    meaning: String,
+}
+
+impl Symbol {
+    fn new(class: &'static str, mark: &'static str, meaning: impl Into<String>) -> Self {
+        Self {
+            class,
+            mark,
+            meaning: meaning.into(),
+        }
+    }
+}
+
+/// The rating, warnings, category, and whether the work is complete, in the
+/// places and colors AO3 uses. Our own marks, not AO3's images.
+fn symbols(work: &WorkItem) -> [Symbol; 4] {
+    let rating = match work.rating {
+        Some(RatingFilter::General) => Symbol::new("rating-general", "G", "General Audiences"),
+        Some(RatingFilter::Teen) => Symbol::new("rating-teen", "T", "Teen And Up Audiences"),
+        Some(RatingFilter::Mature) => Symbol::new("rating-mature", "M", "Mature"),
+        Some(RatingFilter::Explicit) => Symbol::new("rating-explicit", "E", "Explicit"),
+        _ => Symbol::new("rating-none", "", "Not Rated"),
+    };
+    let warned = work
+        .warnings
+        .iter()
+        .any(|w| w != NO_WARNINGS && w != CHOSE_NOT_TO_WARN);
+    let warning = if warned {
+        Symbol::new("warning-yes", "!", work.warnings.join(", "))
+    } else if work.warnings.iter().any(|w| w == CHOSE_NOT_TO_WARN) {
+        Symbol::new("warning-unsure", "?", CHOSE_NOT_TO_WARN)
+    } else if work.warnings.is_empty() {
+        Symbol::new("warning-none", "", "No warnings listed")
+    } else {
+        Symbol::new("warning-none", "", NO_WARNINGS)
+    };
+    let category = match work.categories.as_slice() {
+        [] => Symbol::new("category-none", "", "No category"),
+        [one] => match one.as_str() {
+            "F/F" => Symbol::new("category-ff", "♀\u{fe0e}", "F/F"),
+            "M/M" => Symbol::new("category-mm", "♂\u{fe0e}", "M/M"),
+            "F/M" => Symbol::new("category-fm", "⚥\u{fe0e}", "F/M"),
+            "Gen" => Symbol::new("category-gen", "◯", "Gen"),
+            "Multi" => Symbol::new("category-multi", "", "Multi"),
+            other => Symbol::new("category-other", "*", other),
+        },
+        many => Symbol::new("category-multi", "", many.join(", ")),
+    };
+    let complete = match work.chapters.as_deref().and_then(|c| c.split_once('/')) {
+        Some((written, planned)) if written == planned => {
+            Symbol::new("complete-yes", "✓", "Complete")
+        }
+        Some(_) => Symbol::new("complete-no", "…", "Work in progress"),
+        None => Symbol::new("complete-none", "", "Chapters unknown"),
+    };
+    [rating, warning, category, complete]
+}
+
 fn work_list(works: &[WorkItem]) -> Markup {
     html! {
         ul class="works" {
             @for work in works {
-                @let categories = work.categories.join(", ");
                 @let facts = [
-                    work.rating.map(|rating| rating.label().to_string()),
-                    (!categories.is_empty()).then_some(categories),
                     work.words.map(|words| plural(words, "word")),
                     work.chapters.as_ref().map(|chapters| format!("Chapters {chapters}")),
                 ]
@@ -685,23 +747,31 @@ fn work_list(works: &[WorkItem]) -> Markup {
                 .collect::<Vec<_>>()
                 .join(" · ");
                 li {
-                    div class="top" {
-                        div class="heading" {
-                            a href={ "/works/" (work.id) } { (work.title) }
-                            @if !work.authors.is_empty() {
-                                " " span class="by" {
-                                    "by " (comma_list(work.authors.iter().map(tag_link)))
-                                }
-                            } @else if !work.author.is_empty() {
-                                " " span class="by" { "by " (work.author) }
-                            }
-                        }
-                        @if let Some(date) = &work.updated {
-                            span class="date" title="Last updated" { (date) }
+                    div class="symbols" {
+                        @for symbol in symbols(work) {
+                            span class=(symbol.class) role="img" title=(symbol.meaning)
+                                aria-label=(symbol.meaning) { (symbol.mark) }
                         }
                     }
-                    @if !work.fandoms.is_empty() {
-                        div class="fandoms" { (comma_list(work.fandoms.iter().map(tag_link))) }
+                    div class="header" {
+                        div class="top" {
+                            div class="heading" {
+                                a href={ "/works/" (work.id) } { (work.title) }
+                                @if !work.authors.is_empty() {
+                                    " " span class="by" {
+                                        "by " (comma_list(work.authors.iter().map(tag_link)))
+                                    }
+                                } @else if !work.author.is_empty() {
+                                    " " span class="by" { "by " (work.author) }
+                                }
+                            }
+                            @if let Some(date) = &work.updated {
+                                span class="date" title="Last updated" { (date) }
+                            }
+                        }
+                        @if !work.fandoms.is_empty() {
+                            div class="fandoms" { (comma_list(work.fandoms.iter().map(tag_link))) }
+                        }
                     }
                     @if !work.relationships.is_empty()
                         || !work.characters.is_empty()
@@ -911,6 +981,87 @@ mod tests {
                 Some(8),
                 Some(9),
                 Some(10)
+            ]
+        );
+    }
+
+    fn classes(
+        rating: Option<RatingFilter>,
+        warnings: &[&str],
+        categories: &[&str],
+        chapters: Option<&str>,
+    ) -> [&'static str; 4] {
+        let work = WorkItem {
+            id: 1,
+            title: "Example".to_string(),
+            author: String::new(),
+            summary: String::new(),
+            rating,
+            words: None,
+            chapters: chapters.map(str::to_string),
+            updated: None,
+            authors: Vec::new(),
+            fandoms: Vec::new(),
+            relationships: Vec::new(),
+            characters: Vec::new(),
+            additional: Vec::new(),
+            categories: categories.iter().map(|c| c.to_string()).collect(),
+            warnings: warnings.iter().map(|w| w.to_string()).collect(),
+        };
+        symbols(&work).map(|symbol| symbol.class)
+    }
+
+    #[test]
+    fn symbols_follow_ao3s_rules() {
+        assert_eq!(
+            classes(
+                Some(RatingFilter::Explicit),
+                &[CHOSE_NOT_TO_WARN, "Major Character Death"],
+                &["F/M", "M/M"],
+                Some("12/12")
+            ),
+            [
+                "rating-explicit",
+                "warning-yes",
+                "category-multi",
+                "complete-yes"
+            ]
+        );
+        assert_eq!(
+            classes(
+                Some(RatingFilter::Mature),
+                &[CHOSE_NOT_TO_WARN],
+                &["F/F"],
+                Some("3/?")
+            ),
+            [
+                "rating-mature",
+                "warning-unsure",
+                "category-ff",
+                "complete-no"
+            ]
+        );
+        assert_eq!(
+            classes(
+                Some(RatingFilter::NotRated),
+                &[NO_WARNINGS],
+                &["Other"],
+                Some("2/5")
+            ),
+            [
+                "rating-none",
+                "warning-none",
+                "category-other",
+                "complete-no"
+            ]
+        );
+        assert_eq!(
+            classes(None, &[], &[], None),
+            [
+                "rating-none",
+                "warning-none",
+                "category-none",
+                "complete-none"
             ]
         );
     }

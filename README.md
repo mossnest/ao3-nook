@@ -80,4 +80,4 @@ GPL-3.0-or-later. See [LICENSE](LICENSE). Versions up to 0.7.0 were released und
 
 The stories in `demo/` are in the public domain. Their tags and AO3 links are made up.
 
-Not affiliated with the Organization for Transformative Works or Archive of Our Own.
+Not affiliated with the Organization for Transformative Works or Archive of Our Own. The symbols in the work list follow AO3's convention, drawn by ao3-nook.

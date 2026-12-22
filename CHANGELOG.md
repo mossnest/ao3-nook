@@ -6,12 +6,13 @@
 
 - A Themes page, from "Edit themes" in the Appearance panel: duplicate a theme, then edit its colors and the text of a work (size, font, width, line height, paragraph spacing, indent, and justify), with a live preview.
 - Copy a theme as TOML to share or keep it, and paste one to add it.
-- Two built-in themes: Moss, with a deep moss header, and Nest, warm and dark.
+- Three built-in themes: Snow, with soft blue links and header, Moss, with a deep moss header, and Nest, warm and dark.
+- Work lists show AO3's four symbols beside each work: rating, warnings, category, and complete. Rating and category leave the facts line.
 
 ### Changed
 
 - The theme is saved in `config.toml`, so it is the same in every browser and after a change of port. The Appearance panel lists the themes by name. Width and Spacing are now set in a theme.
-- Moss is the default theme. A config that already names a theme keeps it.
+- Snow is the default theme, and AO3 comes next. Snow replaces White.
 - The license is now GPL-3.0-or-later, from MIT.
 
 ### Fixed

@@ -116,17 +116,17 @@ fn plain(name: &str, [bg, surface, text, muted, border, accent]: [&str; 6]) -> T
     }
 }
 
-/// The default: a pale lichen page, moss-green links, and a deep moss header bar.
-fn moss(name: &str) -> Theme {
+/// The default: a cool white page, blue links, and a soft blue header bar.
+fn snow(name: &str) -> Theme {
     Theme {
-        header_bg: "#2f4a2b".to_string(),
-        header_text: "#f1f4ec".to_string(),
-        header_muted: "#c3cfba".to_string(),
-        header_border: "#243a21".to_string(),
+        header_bg: "#4a78a8".to_string(),
+        header_text: "#ffffff".to_string(),
+        header_muted: "#dce7f3".to_string(),
+        header_border: "#3d6893".to_string(),
         ..plain(
             name,
             [
-                "#f5f6f0", "#eaede3", "#252a23", "#687062", "#d5dacb", "#4a7536",
+                "#f9fbfd", "#edf2f8", "#1f2933", "#66727f", "#d6dee8", "#2a62a8",
             ],
         )
     }
@@ -134,32 +134,14 @@ fn moss(name: &str) -> Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        moss("")
+        snow("")
     }
 }
 
 /// The first is the default. They cannot be changed, only copied.
 pub static BUILT_IN: LazyLock<[Theme; 7]> = LazyLock::new(|| {
     [
-        moss("Moss"),
-        plain(
-            "Paper",
-            [
-                "#fbf8f1", "#f3eee3", "#2b2a27", "#7a756b", "#ddd6c6", "#8a3b2f",
-            ],
-        ),
-        plain(
-            "White",
-            [
-                "#ffffff", "#f4f5f7", "#1c1c1e", "#6b7078", "#dfe1e5", "#1a5fb4",
-            ],
-        ),
-        plain(
-            "Sepia",
-            [
-                "#f4ecd8", "#ebe1c7", "#5b4636", "#8d7a66", "#d9cba9", "#96512a",
-            ],
-        ),
+        snow("Snow"),
         // White page, dark red links, and the red header bar.
         Theme {
             header_bg: "#990000".to_string(),
@@ -173,6 +155,31 @@ pub static BUILT_IN: LazyLock<[Theme; 7]> = LazyLock::new(|| {
                 ],
             )
         },
+        // A pale lichen page, moss-green links, and a deep moss header bar.
+        Theme {
+            header_bg: "#2f4a2b".to_string(),
+            header_text: "#f1f4ec".to_string(),
+            header_muted: "#c3cfba".to_string(),
+            header_border: "#243a21".to_string(),
+            ..plain(
+                "Moss",
+                [
+                    "#f5f6f0", "#eaede3", "#252a23", "#687062", "#d5dacb", "#4a7536",
+                ],
+            )
+        },
+        plain(
+            "Paper",
+            [
+                "#fbf8f1", "#f3eee3", "#2b2a27", "#7a756b", "#ddd6c6", "#8a3b2f",
+            ],
+        ),
+        plain(
+            "Sepia",
+            [
+                "#f4ecd8", "#ebe1c7", "#5b4636", "#8d7a66", "#d9cba9", "#96512a",
+            ],
+        ),
         plain(
             "Night",
             [
@@ -401,8 +408,8 @@ mod tests {
     #[test]
     fn moss_is_the_default_and_unknown_names_fall_back_to_it() {
         assert_eq!(find(&[], "Night").name, "Night");
-        assert_eq!(find(&[], "Nope").name, "Moss");
-        assert_eq!(find(&[], "").name, "Moss");
+        assert_eq!(find(&[], "Nope").name, "Snow");
+        assert_eq!(find(&[], "").name, "Snow");
     }
 
     #[test]
@@ -418,7 +425,7 @@ mod tests {
         assert_eq!(
             names(&all(&custom)),
             [
-                "Moss", "Paper", "White", "Sepia", "AO3", "Night", "Nest", "Mine"
+                "Snow", "AO3", "Moss", "Paper", "Sepia", "Night", "Nest", "Mine"
             ]
         );
         assert_eq!(find(&custom, "Mine").name, "Mine");
@@ -434,10 +441,10 @@ mod tests {
         assert_eq!(
             names(&all(&custom)),
             [
-                "Moss", "Paper", "White", "Sepia", "AO3", "Night", "Nest", "Mine"
+                "Snow", "AO3", "Moss", "Paper", "Sepia", "Night", "Nest", "Mine"
             ]
         );
-        assert_eq!(find(&custom, "Broken").name, "Moss");
+        assert_eq!(find(&custom, "Broken").name, "Snow");
     }
 
     #[test]
@@ -505,10 +512,10 @@ mod tests {
         ] {
             assert!(css.contains(line), "{line} in {css}");
         }
-        let moss = find(&[], "Moss").css();
-        assert!(moss.contains("--align: start;"), "{moss}");
-        assert!(moss.contains("--font: system-ui"), "{moss}");
-        assert!(moss.contains("--header-bg: #2f4a2b;"), "{moss}");
+        let snow = find(&[], "Snow").css();
+        assert!(snow.contains("--align: start;"), "{snow}");
+        assert!(snow.contains("--font: system-ui"), "{snow}");
+        assert!(snow.contains("--header-bg: #4a78a8;"), "{snow}");
     }
 
     #[test]

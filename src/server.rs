@@ -1133,8 +1133,16 @@ mod tests {
             body.contains("Placeholder WIP summary with plural tag labels."),
             "{body}"
         );
-        let facts = r#"<div class="facts">Teen · Gen · 2,660 words · Chapters 3/?</div>"#;
+        let facts = r#"<div class="facts">2,660 words · Chapters 3/?</div>"#;
         assert!(body.contains(facts), "{body}");
+        for symbol in [
+            r#"<span class="rating-teen" role="img" title="Teen And Up Audiences" aria-label="Teen And Up Audiences">T</span>"#,
+            r#"<span class="warning-none" role="img" title="No Archive Warnings Apply" aria-label="No Archive Warnings Apply"></span>"#,
+            r#"<span class="category-gen" role="img" title="Gen" aria-label="Gen">◯</span>"#,
+            r#"<span class="complete-no" role="img" title="Work in progress" aria-label="Work in progress">…</span>"#,
+        ] {
+            assert!(body.contains(symbol), "{symbol} in {body}");
+        }
         let date = r#"<span class="date" title="Last updated">2026-03-15</span>"#;
         assert!(body.contains(date), "{body}");
         // The shelf does not take the keyboard, so ← and → can turn the pages.
@@ -1473,7 +1481,7 @@ mod tests {
         assert!(body.contains(r#"href="/theme.css""#), "{body}");
         assert!(body.contains(r#"href="/themes""#), "{body}");
         for theme in theme::BUILT_IN.iter() {
-            let pressed = theme.name == "Moss";
+            let pressed = theme.name == "Snow";
             assert!(
                 body.contains(&format!(
                     r#"value="{}" aria-pressed="{pressed}""#,
@@ -1627,7 +1635,7 @@ mod tests {
     async fn a_theme_with_a_mistake_comes_back_as_typed() {
         let shelf = shelf();
         themes_post(&shelf.app, "/themes/duplicate", &name_form("Paper")).await;
-        themes_post(&shelf.app, "/themes/duplicate", &name_form("White")).await;
+        themes_post(&shelf.app, "/themes/duplicate", &name_form("Sepia")).await;
         let before = saved_config(&shelf);
 
         for (theme, problem) in [
@@ -1648,10 +1656,10 @@ mod tests {
             ),
             (
                 Theme {
-                    name: "White copy".to_string(),
+                    name: "Sepia copy".to_string(),
                     ..Theme::default()
                 },
-                "White copy is taken.",
+                "Sepia copy is taken.",
             ),
         ] {
             let form = serde_urlencoded::to_string(&theme).unwrap();
@@ -1678,12 +1686,12 @@ mod tests {
         assert_eq!(location, "/themes");
         let config = saved_config(&shelf);
         assert!(config.themes.is_empty());
-        assert_eq!(config.theme, "Moss");
+        assert_eq!(config.theme, "Snow");
 
         // Built-in themes are not yours to delete or save over.
         themes_post(&shelf.app, "/themes/delete", &name_form("Night")).await;
         let form = serde_urlencoded::to_string(&theme::BUILT_IN[0]).unwrap();
-        themes_post(&shelf.app, "/themes/save?original=Moss", &form).await;
+        themes_post(&shelf.app, "/themes/save?original=Snow", &form).await;
         assert_eq!(saved_config(&shelf), config);
     }
 
@@ -1784,7 +1792,7 @@ mod tests {
             "{page}"
         );
         let (_, _, css) = get(&shelf.app, "/theme.css").await;
-        assert!(css.contains("--bg: #f5f6f0;"), "{css}");
+        assert!(css.contains("--bg: #f9fbfd;"), "{css}");
     }
 
     #[tokio::test]
@@ -1793,7 +1801,7 @@ mod tests {
         let (_, headers, css) = get(&shelf.app, "/theme.css").await;
         assert_eq!(headers[header::CONTENT_TYPE], "text/css; charset=utf-8");
         assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
-        assert!(css.contains("--bg: #f5f6f0;"), "{css}");
+        assert!(css.contains("--bg: #f9fbfd;"), "{css}");
 
         let here = "http://127.0.0.1:7600";
         let (status, location) =
@@ -1822,14 +1830,14 @@ mod tests {
         let (status, _) = choose(&shelf.app, "Nope", here, here).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (_, _, css) = get(&shelf.app, "/theme.css").await;
-        assert!(css.contains("--bg: #f5f6f0;"), "{css}");
+        assert!(css.contains("--bg: #f9fbfd;"), "{css}");
 
         // Back to the page only if it was on this site.
         for referer in [
             "https://evil.example/x",
             "http://127.0.0.1:7600//evil.example",
         ] {
-            let (_, location) = choose(&shelf.app, "White", here, referer).await;
+            let (_, location) = choose(&shelf.app, "Sepia", here, referer).await;
             assert_eq!(location, "/", "{referer}");
         }
     }

@@ -144,7 +144,55 @@ ul.works li, ul.tag-list li {
   padding: 0.55rem 0;
   border-bottom: 1px solid var(--border);
 }
-ul.works li { padding: 0.8rem 0; }
+/* As on AO3, the title and fandoms sit beside the symbols, and the tags,
+   summary, and facts run under both. */
+ul.works li {
+  padding: 0.8rem 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.4rem 0.75rem;
+}
+ul.works li > :not(.symbols, .header) { grid-column: 1 / -1; }
+
+/* A work's rating and warnings on the left, its category and whether it is
+   complete on the right, as on AO3. The colors are the same in every theme,
+   as on AO3. An empty symbol takes the theme's surface. */
+.symbols {
+  display: grid;
+  align-self: start;
+  grid-template-rows: repeat(2, 1.5rem);
+  grid-auto-columns: 1.5rem;
+  grid-auto-flow: column;
+  gap: 3px;
+  margin-top: 0.2rem;
+}
+.symbols span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--surface);
+  color: #fff;
+  font: 700 0.8rem/1 system-ui, sans-serif;
+  cursor: default;
+}
+/* System fonts draw ♀ and ♂ smaller than ⚥, so symbol fonts come first. */
+.symbols .category-ff, .symbols .category-mm, .symbols .category-fm, .symbols .category-gen {
+  font: 400 1.05rem/1 "DejaVu Sans", "Segoe UI Symbol", "Apple Symbols", "Noto Sans Symbols", sans-serif;
+}
+.symbols .category-gen { font-size: 0.85rem; }
+.symbols .rating-general, .symbols .category-gen, .symbols .complete-yes { background: #5e8c31; }
+.symbols .rating-teen { background: #e3bb14; color: #2b2a27; }
+.symbols .rating-mature, .symbols .warning-unsure { background: #e07a10; }
+.symbols .rating-explicit, .symbols .warning-yes, .symbols .category-ff { background: #c2311e; }
+.symbols .category-mm { background: #2f6db5; }
+.symbols .category-fm { background: #7d3f9e; }
+.symbols .category-other { background: #3a3a3a; }
+.symbols .category-multi {
+  background: conic-gradient(#c2311e 0 25%, #7d3f9e 0 50%, #2f6db5 0 75%, #5e8c31 0);
+}
+.symbols .complete-no { background: #b24a3a; }
 ul.works .top {
   display: flex;
   flex-wrap: wrap;

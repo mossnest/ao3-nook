@@ -425,6 +425,8 @@ pub struct WorkItem {
     pub additional: Vec<TagRef>,
     /// Category names, such as `F/F` and `Gen`.
     pub categories: Vec<String>,
+    /// Archive warning names, such as `No Archive Warnings Apply`.
+    pub warnings: Vec<String>,
 }
 
 /// A work on its own page.
@@ -502,12 +504,13 @@ fn work_items(
             characters: Vec::new(),
             additional: Vec::new(),
             categories: Vec::new(),
+            warnings: Vec::new(),
         })
     })?;
     let mut tags = conn.prepare_cached(
         "SELECT t.id, t.type, t.name
          FROM tags t JOIN work_tags wt ON wt.tag_id = t.id
-         WHERE wt.work_id = ?1 AND t.type IN (?2, ?3, ?4, ?5, ?6, ?7)
+         WHERE wt.work_id = ?1 AND t.type IN (?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ORDER BY t.name COLLATE NOCASE",
     )?;
     let author = TagKind::Author.as_str();
@@ -516,6 +519,7 @@ fn work_items(
     let character = TagKind::Character.as_str();
     let additional = TagKind::Additional.as_str();
     let category = TagKind::Category.as_str();
+    let warning = TagKind::Warning.as_str();
     for work in &mut works {
         let found = tags
             .query_map(
@@ -526,7 +530,8 @@ fn work_items(
                     relationship,
                     character,
                     additional,
-                    category
+                    category,
+                    warning
                 ],
                 tag_ref,
             )?
@@ -538,7 +543,8 @@ fn work_items(
                 kind if kind == relationship => work.relationships.push(tag),
                 kind if kind == character => work.characters.push(tag),
                 kind if kind == additional => work.additional.push(tag),
-                _ => work.categories.push(tag.name),
+                kind if kind == category => work.categories.push(tag.name),
+                _ => work.warnings.push(tag.name),
             }
         }
     }
