@@ -12,6 +12,7 @@
 
 - The theme is saved in `config.toml`, so it is the same in every browser and after a change of port. The Appearance panel lists the themes by name. Width and Spacing are now set in a theme.
 - Moss is the default theme. A config that already names a theme keeps it.
+- The license is now GPL-3.0-or-later, from MIT.
 
 ### Fixed
 

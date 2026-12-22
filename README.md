@@ -76,7 +76,7 @@ See [docs/design.md](docs/design.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+GPL-3.0-or-later. See [LICENSE](LICENSE). Versions up to 0.7.0 were released under MIT.
 
 The stories in `demo/` are in the public domain. Their tags and AO3 links are made up.
 
