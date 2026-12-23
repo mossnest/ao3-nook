@@ -18,6 +18,9 @@ macro_rules! sel {
 /// result for the same HTML, so that `index` reads those files again.
 pub const VERSION: i64 = 1;
 
+/// The archive warning of a work that has none.
+pub const NO_WARNINGS: &str = "No Archive Warnings Apply";
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TagKind {
     Author,

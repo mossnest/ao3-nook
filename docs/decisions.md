@@ -80,3 +80,5 @@ The built-in themes cannot be changed, only duplicated, so an update can fix the
 ## One search box in the library
 
 `/?q=…` is the same page as the library, with the same filters. A separate search page would repeat the list, the filters, and the pager.
+
+The box takes terms inspired by AO3's search tips, such as `fandom:` and `words:>1000`, rather than a form with a field for each, so the page stays one row of controls and the terms are already familiar from AO3. They are not identical to AO3: there is no `OR`, and text matches are partial rather than whole words. Every value is a bound SQL parameter. A term that is not understood is searched as plain text, so a typo finds nothing rather than showing an error. There is no rating menu beside it: `rating:` does the same, and two filters for one thing could disagree and show nothing.

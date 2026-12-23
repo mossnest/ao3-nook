@@ -3,8 +3,8 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 use super::{SECTIONS, Section, TagListQuery, WorkListQuery};
-use crate::database::{Dir, RatingFilter, TagCount, TagRef, Work, WorkItem, WorkSort};
-use crate::parser::TagKind;
+use crate::database::{Dir, Rating, TagCount, TagRef, Work, WorkItem, WorkSort};
+use crate::parser::{NO_WARNINGS, TagKind};
 use crate::theme::{self, Theme};
 
 /// The tag lists shown above a work, in order.
@@ -426,10 +426,10 @@ pub fn home(
         "Home",
         html! {
             (work_filters("/", query))
-            p class="count" { (plural(total, "work")) }
+            (work_count(total))
             @if works.is_empty() {
                 p class="empty" {
-                    @if total == 0 && text.is_empty() && query.rating == RatingFilter::All {
+                    @if total == 0 && text.is_empty() {
                         "Add folders from "
                         a href="/manage" { "Manage" }
                         "."
@@ -502,7 +502,7 @@ pub fn tag_works(
         html! {
             h1 { (heading) }
             (work_filters(&path, query))
-            p class="count" { (plural(total, "work")) }
+            (work_count(total))
             @if works.is_empty() {
                 p class="empty" { "Nothing here." }
             } @else {
@@ -669,7 +669,6 @@ fn chapter_nav(work_id: i64, titles: &[String], position: usize) -> Markup {
     }
 }
 
-const NO_WARNINGS: &str = "No Archive Warnings Apply";
 const CHOSE_NOT_TO_WARN: &str = "Creator Chose Not To Use Archive Warnings";
 
 /// One of a work's four symbols: its class, its mark, and what it means.
@@ -693,10 +692,10 @@ impl Symbol {
 /// places and colors AO3 uses. Our own marks, not AO3's images.
 fn symbols(work: &WorkItem) -> [Symbol; 4] {
     let rating = match work.rating {
-        Some(RatingFilter::General) => Symbol::new("rating-general", "G", "General Audiences"),
-        Some(RatingFilter::Teen) => Symbol::new("rating-teen", "T", "Teen And Up Audiences"),
-        Some(RatingFilter::Mature) => Symbol::new("rating-mature", "M", "Mature"),
-        Some(RatingFilter::Explicit) => Symbol::new("rating-explicit", "E", "Explicit"),
+        Some(Rating::General) => Symbol::new("rating-general", "G", "General Audiences"),
+        Some(Rating::Teen) => Symbol::new("rating-teen", "T", "Teen And Up Audiences"),
+        Some(Rating::Mature) => Symbol::new("rating-mature", "M", "Mature"),
+        Some(Rating::Explicit) => Symbol::new("rating-explicit", "E", "Explicit"),
         _ => Symbol::new("rating-none", "", "Not Rated"),
     };
     let warned = work
@@ -810,20 +809,62 @@ fn section_label(section: &Section) -> &'static str {
     }
 }
 
-/// Search, rating, sort, and direction in one row.
+/// Search, sort, and direction in one row.
 fn work_filters(path: &str, query: &WorkListQuery) -> Markup {
     let sorts = WorkSort::ALL.map(|sort| (sort.as_str(), sort.label()));
     let text = query.q.trim();
     html! {
         form class="filters" method="get" action=(path) {
             input type="search" name="q" value=(text)
-                placeholder="Search title, author, summary, or tags";
-            select name="rating" aria-label="Rating" {
-                @for rating in RatingFilter::ALL {
-                    option value=(rating.as_str()) selected[rating == query.rating] { (rating.label()) }
+                placeholder="Search, e.g. tea fandom:sherlock complete:1";
+            (sort_controls(&sorts, query.sort.as_str(), query.dir))
+        }
+    }
+}
+
+/// The examples under "Search tips", inspired by AO3's.
+const SEARCH_TIPS: [(&str, &str); 10] = [
+    (
+        "tea time",
+        "Every word somewhere in the title, author, summary, or tags",
+    ),
+    ("\"slow build\"", "These words together"),
+    (
+        "-angst",
+        "Leave out what matches; put - in front of any term",
+    ),
+    ("title:tea", "Also summary: and author:"),
+    (
+        "fandom:sherlock",
+        "Also relationship:, character:, and tag: for additional tags",
+    ),
+    (
+        "warning:none",
+        "No Archive Warnings Apply; other text matches warnings that contain it",
+    ),
+    ("category:ff", "ff, fm, mm, gen, multi, or other"),
+    ("rating:t", "g, t, m, e, or notrated"),
+    ("complete:1", "Or complete:0 for works in progress"),
+    (
+        "words:>10000",
+        "Also words:<1000, words:1000-5000, and chapters:",
+    ),
+];
+
+/// "N works", followed by the search tips.
+fn work_count(total: i64) -> Markup {
+    html! {
+        div class="count-row" {
+            p class="count" { (plural(total, "work")) }
+            details class="search-tips" {
+                summary { "Search tips" }
+                dl {
+                    @for (example, meaning) in SEARCH_TIPS {
+                        dt { code { (example) } }
+                        dd { (meaning) }
+                    }
                 }
             }
-            (sort_controls(&sorts, query.sort.as_str(), query.dir))
         }
     }
 }
@@ -986,7 +1027,7 @@ mod tests {
     }
 
     fn classes(
-        rating: Option<RatingFilter>,
+        rating: Option<Rating>,
         warnings: &[&str],
         categories: &[&str],
         chapters: Option<&str>,
@@ -1015,7 +1056,7 @@ mod tests {
     fn symbols_follow_ao3s_rules() {
         assert_eq!(
             classes(
-                Some(RatingFilter::Explicit),
+                Some(Rating::Explicit),
                 &[CHOSE_NOT_TO_WARN, "Major Character Death"],
                 &["F/M", "M/M"],
                 Some("12/12")
@@ -1029,7 +1070,7 @@ mod tests {
         );
         assert_eq!(
             classes(
-                Some(RatingFilter::Mature),
+                Some(Rating::Mature),
                 &[CHOSE_NOT_TO_WARN],
                 &["F/F"],
                 Some("3/?")
@@ -1043,7 +1084,7 @@ mod tests {
         );
         assert_eq!(
             classes(
-                Some(RatingFilter::NotRated),
+                Some(Rating::NotRated),
                 &[NO_WARNINGS],
                 &["Other"],
                 Some("2/5")

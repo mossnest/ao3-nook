@@ -11,6 +11,7 @@ use rusqlite::{Connection, OptionalExtension, Row, named_params, params_from_ite
 use serde::{Deserialize, Serialize};
 
 use crate::parser::{Chapter, ParsedWork, TagKind};
+use crate::search::{self, Range, TermKind};
 
 /// Bump when `SCHEMA` changes. There are no migrations: the user runs `reset`
 /// and then `index` again.
@@ -296,11 +297,8 @@ impl WorkSort {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RatingFilter {
-    #[default]
-    All,
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Rating {
     General,
     Teen,
     Mature,
@@ -308,9 +306,8 @@ pub enum RatingFilter {
     NotRated,
 }
 
-impl RatingFilter {
-    pub const ALL: [Self; 6] = [
-        Self::All,
+impl Rating {
+    const ALL: [Self; 5] = [
         Self::General,
         Self::Teen,
         Self::Mature,
@@ -318,45 +315,21 @@ impl RatingFilter {
         Self::NotRated,
     ];
 
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::General => "general",
-            Self::Teen => "teen",
-            Self::Mature => "mature",
-            Self::Explicit => "explicit",
-            Self::NotRated => "notrated",
-        }
-    }
-
-    /// Short name for the filter menu.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::All => "Any rating",
-            Self::General => "General",
-            Self::Teen => "Teen",
-            Self::Mature => "Mature",
-            Self::Explicit => "Explicit",
-            Self::NotRated => "Not Rated",
-        }
-    }
-
     /// The rating for a `works.rating` value. `None` for a rating AO3 does not have.
     fn from_stored(stored: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
-            .find(|rating| rating.stored() == Some(stored))
+            .find(|rating| rating.stored() == stored)
     }
 
     /// The rating as AO3 writes it, which is what `works.rating` holds.
-    fn stored(self) -> Option<&'static str> {
+    fn stored(self) -> &'static str {
         match self {
-            Self::All => None,
-            Self::General => Some("General Audiences"),
-            Self::Teen => Some("Teen And Up Audiences"),
-            Self::Mature => Some("Mature"),
-            Self::Explicit => Some("Explicit"),
-            Self::NotRated => Some("Not Rated"),
+            Self::General => "General Audiences",
+            Self::Teen => "Teen And Up Audiences",
+            Self::Mature => "Mature",
+            Self::Explicit => "Explicit",
+            Self::NotRated => "Not Rated",
         }
     }
 }
@@ -364,8 +337,7 @@ impl RatingFilter {
 /// Narrows a list of works. The default keeps every work.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Filter<'a> {
-    pub rating: RatingFilter,
-    /// Matches title, author, summary, or any tag name. Empty matches all.
+    /// The search box, in the syntax of [`search`]. Empty matches all.
     pub query: &'a str,
     pub tag_id: Option<i64>,
 }
@@ -411,7 +383,7 @@ pub struct WorkItem {
     pub title: String,
     pub author: String,
     pub summary: String,
-    pub rating: Option<RatingFilter>,
+    pub rating: Option<Rating>,
     pub words: Option<i64>,
     pub chapters: Option<String>,
     /// The last update, or the publish date if the work was never updated.
@@ -495,7 +467,7 @@ fn work_items(
             summary: row.get(3)?,
             rating: row
                 .get::<_, Option<String>>(4)?
-                .and_then(|rating| RatingFilter::from_stored(&rating)),
+                .and_then(|rating| Rating::from_stored(&rating)),
             words: row.get(5)?,
             chapters: row.get(6)?,
             updated: row.get(7)?,
@@ -578,10 +550,6 @@ fn like_pattern(query: &str) -> String {
 fn filter_where(filter: Filter<'_>) -> (String, Vec<Value>) {
     let mut clauses = Vec::new();
     let mut params = Vec::new();
-    if let Some(rating) = filter.rating.stored() {
-        params.push(Value::Text(rating.to_string()));
-        clauses.push(format!("rating = ?{}", params.len()));
-    }
     if let Some(tag_id) = filter.tag_id {
         params.push(Value::Integer(tag_id));
         clauses.push(format!(
@@ -589,18 +557,14 @@ fn filter_where(filter: Filter<'_>) -> (String, Vec<Value>) {
             params.len()
         ));
     }
-    let query = filter.query.trim();
-    if !query.is_empty() {
-        params.push(Value::Text(like_pattern(query)));
-        let p = params.len();
-        clauses.push(format!(
-            "(title LIKE ?{p} ESCAPE '\\'
-              OR author LIKE ?{p} ESCAPE '\\'
-              OR summary LIKE ?{p} ESCAPE '\\'
-              OR EXISTS (
-                  SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
-                  WHERE wt.work_id = works.id AND t.name LIKE ?{p} ESCAPE '\\'))"
-        ));
+    for term in search::parse(filter.query) {
+        let sql = term_sql(&term.kind, &mut params);
+        clauses.push(if term.negate {
+            // A missing value does not match, so the work is kept.
+            format!("NOT COALESCE({sql}, 0)")
+        } else {
+            sql
+        });
     }
     let sql = if clauses.is_empty() {
         "1".to_string()
@@ -608,6 +572,77 @@ fn filter_where(filter: Filter<'_>) -> (String, Vec<Value>) {
         clauses.join(" AND ")
     };
     (sql, params)
+}
+
+/// One search term as a condition on `works`. Its values go into `params`.
+fn term_sql(kind: &TermKind, params: &mut Vec<Value>) -> String {
+    let mut param = |value: Value| {
+        params.push(value);
+        format!("?{}", params.len())
+    };
+    let tag = |kind: TagKind, name_sql: String, param: &mut dyn FnMut(Value) -> String| {
+        let kind = param(Value::Text(kind.as_str().to_string()));
+        format!(
+            "EXISTS (SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
+                     WHERE wt.work_id = works.id AND t.type = {kind} AND {name_sql})"
+        )
+    };
+    let like = |text: &str| Value::Text(like_pattern(text));
+    match kind {
+        TermKind::Text(text) => {
+            let p = param(like(text));
+            format!(
+                "(title LIKE {p} ESCAPE '\\'
+                  OR author LIKE {p} ESCAPE '\\'
+                  OR summary LIKE {p} ESCAPE '\\'
+                  OR EXISTS (
+                      SELECT 1 FROM work_tags wt JOIN tags t ON t.id = wt.tag_id
+                      WHERE wt.work_id = works.id AND t.name LIKE {p} ESCAPE '\\'))"
+            )
+        }
+        TermKind::Title(text) => format!("title LIKE {} ESCAPE '\\'", param(like(text))),
+        TermKind::Summary(text) => format!("summary LIKE {} ESCAPE '\\'", param(like(text))),
+        TermKind::Author(text) => format!("author LIKE {} ESCAPE '\\'", param(like(text))),
+        TermKind::Tag(kind, text) => {
+            let p = param(like(text));
+            tag(*kind, format!("t.name LIKE {p} ESCAPE '\\'"), &mut param)
+        }
+        TermKind::TagIs(kind, name) => {
+            let p = param(Value::Text(name.to_string()));
+            tag(*kind, format!("t.name = {p}"), &mut param)
+        }
+        TermKind::Rating(rating) => {
+            format!(
+                "rating = {}",
+                param(Value::Text(rating.stored().to_string()))
+            )
+        }
+        // Done when the chapters so far equal the chapters planned, as in `3/3`.
+        TermKind::Complete(done) => {
+            let sql = "(instr(chapters, '/') > 0
+                        AND substr(chapters, 1, instr(chapters, '/') - 1)
+                            = substr(chapters, instr(chapters, '/') + 1))";
+            if *done {
+                sql.to_string()
+            } else {
+                format!("NOT COALESCE({sql}, 0)")
+            }
+        }
+        TermKind::Words(range) => range_sql("words", *range, &mut param),
+        // `3/?` counts as 3.
+        TermKind::Chapters(range) => range_sql("CAST(chapters AS INTEGER)", *range, &mut param),
+    }
+}
+
+fn range_sql(column: &str, range: Range, param: &mut dyn FnMut(Value) -> String) -> String {
+    let mut sql = Vec::new();
+    if let Some(min) = range.min {
+        sql.push(format!("{column} >= {}", param(Value::Integer(min))));
+    }
+    if let Some(max) = range.max {
+        sql.push(format!("{column} <= {}", param(Value::Integer(max))));
+    }
+    format!("({})", sql.join(" AND "))
 }
 
 pub fn count_works(conn: &Connection) -> Result<i64> {
@@ -831,6 +866,7 @@ pub fn random_work_id(conn: &Connection) -> Result<Option<i64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parser::NO_WARNINGS;
     use tempfile::{TempDir, tempdir};
 
     fn open_temp() -> (TempDir, Connection) {
@@ -1081,7 +1117,7 @@ mod tests {
 
         let work = &all_works(&conn, Filter::default(), WorkSort::Title, Dir::Asc)[0];
         assert_eq!(work.summary, "A summary.");
-        assert_eq!(work.rating, Some(RatingFilter::Teen));
+        assert_eq!(work.rating, Some(Rating::Teen));
         assert_eq!(work.words, Some(900));
         assert_eq!(work.chapters.as_deref(), Some("3/?"));
         // Never updated: the publish date.
@@ -1095,7 +1131,7 @@ mod tests {
     }
 
     #[test]
-    fn filters_by_rating_in_every_list() {
+    fn search_by_rating_in_every_list() {
         let (_tmp, conn) = open_temp();
         let fandom = [("fandom", "F")];
         let one = add_work(&conn, 1, "One", "", &fandom);
@@ -1117,17 +1153,18 @@ mod tests {
         let tag_id = conn
             .query_row("SELECT id FROM tags", [], |row| row.get(0))
             .unwrap();
-        let filtered = |rating| {
+        let filtered = |query: &str| {
+            let (sort, dir) = (WorkSort::Title, Dir::Asc);
             let filter = Filter {
-                rating,
+                query,
                 ..Filter::default()
             };
-            let (sort, dir) = (WorkSort::Title, Dir::Asc);
             let listed = titles(all_works(&conn, filter, sort, dir));
+            let with_text = format!("{query} someone");
             let searched = titles(all_works(
                 &conn,
                 Filter {
-                    query: "someone",
+                    query: &with_text,
                     ..filter
                 },
                 sort,
@@ -1146,10 +1183,9 @@ mod tests {
             assert_eq!(listed, of_tag);
             listed
         };
-        use RatingFilter::{All, Explicit, General};
-        assert_eq!(filtered(All).len(), 4);
-        assert_eq!(filtered(Explicit), ["Three", "Two"]);
-        assert_eq!(filtered(General), ["One"]);
+        assert_eq!(filtered("").len(), 4);
+        assert_eq!(filtered("rating:e"), ["Three", "Two"]);
+        assert_eq!(filtered("rating:general"), ["One"]);
     }
 
     #[test]
@@ -1234,6 +1270,93 @@ mod tests {
         assert_eq!(search("%"), ["100% sure"]);
         assert_eq!(search("e_c"), ["snake_case"]);
         assert_eq!(search("\\"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn search_terms_must_all_match_and_can_be_left_out() {
+        let (_tmp, conn) = open_temp();
+        add_work(
+            &conn,
+            1,
+            "Tea Time",
+            "a slow build",
+            &[("fandom", "Sherlock")],
+        );
+        add_work(&conn, 2, "Coffee", "a slow start", &[("additional", "Tea")]);
+        add_work(&conn, 3, "Build", "", &[]);
+
+        let search = |query| search_titles(&conn, query);
+        assert_eq!(search("tea build"), ["Tea Time"]);
+        assert_eq!(search("build tea"), ["Tea Time"]);
+        assert_eq!(search("\"slow build\""), ["Tea Time"]);
+        assert_eq!(search("slow -sherlock"), ["Coffee"]);
+        assert_eq!(search("-\"slow start\" -build"), Vec::<String>::new());
+        assert_eq!(search("title:tea"), ["Tea Time"]);
+        assert_eq!(search("summary:start"), ["Coffee"]);
+        assert_eq!(search("author:someone").len(), 3);
+        assert_eq!(search("tag:tea"), ["Coffee"]);
+        assert_eq!(search("fandom:tea"), Vec::<String>::new());
+        assert_eq!(search("-fandom:sher"), ["Build", "Coffee"]);
+    }
+
+    #[test]
+    fn search_fields_for_details() {
+        let (_tmp, conn) = open_temp();
+        let one = add_work(
+            &conn,
+            1,
+            "One",
+            "",
+            &[
+                ("warning", NO_WARNINGS),
+                ("category", "F/F"),
+                ("category", "M/M"),
+            ],
+        );
+        let two = add_work(
+            &conn,
+            2,
+            "Two",
+            "",
+            &[("warning", "Graphic Depictions Of Violence")],
+        );
+        let three = add_work(&conn, 3, "Three", "", &[("category", "Gen")]);
+        describe(
+            &conn,
+            one,
+            "Teen And Up Audiences",
+            "3/3",
+            1_000,
+            "2026-01-01",
+            None,
+        );
+        describe(&conn, two, "Explicit", "2/?", 50_000, "2026-01-01", None);
+        describe(
+            &conn,
+            three,
+            "Not Rated",
+            "12/20",
+            5_000,
+            "2026-01-01",
+            None,
+        );
+
+        let search = |query| search_titles(&conn, query);
+        assert_eq!(search("warning:none"), ["One"]);
+        assert_eq!(search("warning:violence"), ["Two"]);
+        assert_eq!(search("-warning:none"), ["Three", "Two"]);
+        assert_eq!(search("category:mm"), ["One"]);
+        assert_eq!(search("category:gen"), ["Three"]);
+        assert_eq!(search("rating:t"), ["One"]);
+        assert_eq!(search("rating:notrated"), ["Three"]);
+        assert_eq!(search("-rating:e"), ["One", "Three"]);
+        assert_eq!(search("complete:yes"), ["One"]);
+        assert_eq!(search("complete:0"), ["Three", "Two"]);
+        assert_eq!(search("words:>1000"), ["Three", "Two"]);
+        assert_eq!(search("words<5000"), ["One"]);
+        assert_eq!(search("words:1,000-5,000"), ["One", "Three"]);
+        assert_eq!(search("chapters:2"), ["Two"]);
+        assert_eq!(search("chapters:>2 -complete:1"), ["Three"]);
     }
 
     #[test]

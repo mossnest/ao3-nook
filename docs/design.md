@@ -111,7 +111,7 @@ Also try the parser by hand on a few real downloads. Do not commit them.
 
 ## Out of scope
 
-Downloader, AO3 API, images as first-class objects, TXT input, OPDS and other server protocols, login or sharing on a network, tag aliases, file watching, AI search, cloud sync, workskin CSS, per-work reading settings, reading progress, a font library, several databases, full-text search, and database migrations.
+Downloader, AO3 API, images as first-class objects, TXT input, OPDS and other server protocols, login or sharing on a network, tag aliases, file watching, AI search, cloud sync, workskin CSS, per-work reading settings, reading progress beyond the last place in each work, a font library, several databases, full-text search, and database migrations.
 
 ## Later, if needed
 

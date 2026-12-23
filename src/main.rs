@@ -5,6 +5,7 @@ mod indexer;
 mod maintenance;
 mod parser;
 mod paths;
+mod search;
 mod server;
 mod theme;
 

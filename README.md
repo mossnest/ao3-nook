@@ -6,7 +6,7 @@ A small, fast, offline reader for the AO3 works you have downloaded as HTML or E
 
 - **small and simple**: one file of about 3 MB with the web interface built in. Nothing to install, no account, and no internet connection needed.
 - **fast**: indexes 10,000 works in about 3 seconds. Indexing again reads only the files that changed.
-- **AO3-style browsing**: search, filter by rating, and browse by author, fandom, relationship, character, and tag. Each work shows AO3's rating, warning, category, and complete symbols.
+- **AO3-style browsing**: search with AO3-style terms such as `fandom:` and `rating:`, and browse by author, fandom, relationship, character, and tag. Each work shows AO3's rating, warning, category, and complete symbols.
 - **comfortable reading**: one chapter per page, with keyboard shortcuts to turn pages and a chapter list.
 - **customizable themes**: seven built-in themes, AO3's among them, and an editor with a live preview for colors, font, text size, width, and spacing. Themes can be copied and shared as text.
 - **private and offline**: runs on your computer, and nothing is uploaded. Your downloads stay where they are, and the index can be rebuilt at any time.

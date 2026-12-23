@@ -5,6 +5,12 @@
 ### Added
 
 - Each work remembers, in your browser, where you stopped reading: the same chapter opens at the same place, and its first chapter links to "Continue from" there.
+- Search terms inspired by AO3's: `"a phrase"`, `-` to leave out, and fields such as `fandom:`, `tag:`, `warning:none`, `category:ff`, `rating:t`, `complete:1`, and `words:>10000`. "Search tips" after the work count lists them.
+
+### Changed
+
+- Search with several words finds works with every word somewhere, not only the words side by side.
+- The rating menu is gone. Use `rating:` in search, such as `rating:t`.
 
 ## [0.8.0] - 2026-12-23
 

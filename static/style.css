@@ -123,6 +123,28 @@ button:disabled { opacity: 0.6; cursor: default; }
 .filters input, .filters select, .filters button { font-size: 0.9rem; }
 .filters input[type="search"] { flex: 1 1 12rem; }
 
+/* The tips open over the list, so the count row does not move. */
+.count-row { position: relative; display: flex; align-items: baseline; gap: 1rem; margin: 0.75rem 0 0.5rem; }
+.count-row .count { margin: 0; }
+.search-tips summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+.search-tips dl {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  margin: 0.25rem 0 0;
+  padding: 0.75rem 1rem;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  font-size: 0.9rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+}
+.search-tips dd { margin: 0; color: var(--muted); }
+
 .pager {
   display: flex;
   flex-wrap: wrap;

@@ -31,7 +31,7 @@ work_tags  work_id, tag_id                       (primary key; also indexed by t
 - `ao3_id` is only used by `index`, to recognize a work.
 - `path`, `mtime`, `size`, and `parser_version` describe the file the work was read from. See Indexing.
 - `chapters` holds the text. `position` counts from 1. `title` may be empty. `html` is the chapter as it was in the file. A work's notes and end notes are on its row, as HTML. `works.chapters` is only the stats text (`3/?`), not a count of rows.
-- `type` in `tags` is `author`, `rating`, `warning`, `category`, `fandom`, `relationship`, `character`, or `additional`. The rating is also a column on `works`, for the filter.
+- `type` in `tags` is `author`, `rating`, `warning`, `category`, `fandom`, `relationship`, `character`, or `additional`. The rating is also a column on `works`, for `rating:` in search.
 - `author` is the text as shown, including pseuds such as `PseudName (AccountName)`. Series, collections, and dates are plain text. `words` is a number. `mtime` is the file's time in nanoseconds.
 - `added_at` is set once, when the work is first added.
 - The schema version is in `PRAGMA user_version`. There are no migrations. On a mismatch the program stops and tells the user to run `reset` and then `index`.

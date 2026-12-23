@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, error, info};
 
 use crate::config::{self, Config};
-use crate::database::{self, Dir, Filter, RatingFilter, TagSort, WorkSort};
+use crate::database::{self, Dir, Filter, TagSort, WorkSort};
 use crate::parser::TagKind;
 use crate::theme::{self, Theme};
 
@@ -119,8 +119,6 @@ struct WorkListQuery {
     sort: WorkSort,
     #[serde(default, skip_serializing_if = "is_default")]
     dir: Dir,
-    #[serde(default, skip_serializing_if = "is_default")]
-    rating: RatingFilter,
     #[serde(default, skip_serializing_if = "is_first_page")]
     page: i64,
 }
@@ -140,7 +138,6 @@ impl WorkListQuery {
 
     fn filter(&self, tag_id: Option<i64>) -> Filter<'_> {
         Filter {
-            rating: self.rating,
             query: &self.q,
             tag_id,
         }
@@ -1207,22 +1204,21 @@ mod tests {
         let shelf = shelf();
         let ids = |uri| ids_at(&shelf.app, uri);
 
-        assert_eq!(ids("/?rating=teen").await, [3]);
-        assert_eq!(ids("/?rating=general").await, [1, 2]);
-        assert_eq!(ids("/?rating=explicit").await, Vec::<u32>::new());
+        assert_eq!(ids("/?q=rating:t").await, [3]);
+        assert_eq!(ids("/?q=rating:g").await, [1, 2]);
+        assert_eq!(ids("/?q=rating:e").await, Vec::<u32>::new());
         assert_eq!(ids("/?sort=words&dir=desc").await, [3, 1, 2]);
         assert_eq!(ids("/?sort=words&dir=asc").await, [2, 1, 3]);
-        // The search and the tag page take the same options.
-        assert_eq!(ids("/?q=example&rating=teen").await, [3]);
-        let fandom = format!("/fandom/{}?rating=teen", shelf.fandom_id);
+        // The tag page takes the same options.
+        assert_eq!(ids("/?q=example+rating:t").await, [3]);
+        let fandom = format!("/fandom/{}?q=rating:t", shelf.fandom_id);
         assert_eq!(ids(&fandom).await, Vec::<u32>::new());
     }
 
     #[tokio::test]
     async fn the_sort_form_keeps_the_chosen_options() {
         let shelf = shelf();
-        let (_, _, body) = get(&shelf.app, "/?q=example&rating=teen&sort=words&dir=desc").await;
-        assert!(body.contains(r#"<option value="teen" selected>"#), "{body}");
+        let (_, _, body) = get(&shelf.app, "/?q=example&sort=words&dir=desc").await;
         assert!(
             body.contains(r#"<option value="words" selected>"#),
             "{body}"
@@ -1235,7 +1231,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_filter_value_is_a_bad_request() {
         let shelf = shelf();
-        let (status, _, _) = get(&shelf.app, "/?rating=bogus").await;
+        let (status, _, _) = get(&shelf.app, "/?sort=bogus").await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
@@ -1245,6 +1241,11 @@ mod tests {
         let (_, _, body) = get(&shelf.app, "/?q=one-shot").await;
         assert!(body.contains("1 work"), "{body}");
         assert!(body.contains("/works/2"), "{body}");
+        assert!(body.contains("Search tips"), "{body}");
+
+        let (_, _, body) = get(&shelf.app, "/?q=chapters%3A%3E1").await;
+        assert!(body.contains("1 work"), "{body}");
+        assert!(body.contains("/works/3"), "{body}");
 
         let (_, _, body) = get(&shelf.app, "/?q=%3Cscript%3Ealert(1)%3C%2Fscript%3E").await;
         assert!(body.contains("0 works"), "{body}");
