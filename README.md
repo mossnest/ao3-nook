@@ -1,6 +1,6 @@
 # ao3-nook
 
-A small, fast, local-first reader and library for the AO3 works you have downloaded as HTML or EPUB.
+A small, fast, offline reader for the AO3 works you have downloaded as HTML or EPUB.
 
 ## Features
 
@@ -10,7 +10,7 @@ A small, fast, local-first reader and library for the AO3 works you have downloa
 - **AO3-style browsing**: search, filter by rating, and browse by author, fandom, relationship, character, and tag. Each work shows AO3's rating, warning, category, and complete symbols.
 - **comfortable reading**: one chapter per page, with keyboard shortcuts to turn pages and a chapter list.
 - **customizable themes**: seven built-in themes, AO3's among them, and an editor with a live preview for colors, font, text size, width, and spacing. Themes can be copied and shared as text.
-- **private and local-first**: runs on your computer, and nothing is uploaded. Your downloads stay where they are, and the index can be rebuilt at any time.
+- **private and offline**: runs on your computer, and nothing is uploaded. Your downloads stay where they are, and the index can be rebuilt at any time.
 
 ## Screenshots
 
@@ -24,7 +24,7 @@ A small, fast, local-first reader and library for the AO3 works you have downloa
 
 ## Download and run
 
-Download the archive for your system from [Releases](https://github.com/mossnest/ao3-nook/releases/latest). Keep it running while you read.
+Download the archive for your system from [Releases](https://github.com/mossnest/ao3-nook/releases/latest).
 
 ### Windows (x86_64)
 
@@ -57,24 +57,24 @@ Build from source with Rust and a C compiler:
 cargo install --git https://github.com/mossnest/ao3-nook
 ```
 
-## Use
+### First run
 
-1. Open http://127.0.0.1:7600.
-2. In **Manage**, add the full path of your downloads folder, then click **Index**. Index again after downloading more. To try it first, add the `demo` folder from the archive.
-3. (Optional) Run `ao3-nook --help` for the command-line options.
+Open http://127.0.0.1:7600/manage, add your downloads folder, and click **Index**. To try it first, add the `demo` folder from the archive. Keep ao3-nook running while you read.
+
+(Optional) Run `ao3-nook --help` for the command-line options.
 
 ## Compared with other tools
 
-ao3-nook is for reading works you already downloaded from AO3, on a computer. Other tools may fit you better.
+ao3-nook reads works you have already downloaded from AO3. It does not connect to AO3.
 
-| Tool | Platform | Good for |
-|---|---|---|
-| **ao3-nook** | Windows, macOS, Linux | A reader and library, in your browser, for AO3 works you already downloaded |
-| [KOReader](https://koreader.rocks) + [AO3Downloader](https://github.com/IntrovertedMage/AO3Downloader.koplugin) | Kindle, Kobo, other e-readers, Android | Browsing, downloading, and reading AO3 on an e-reader |
-| [FanFicFare](https://github.com/JimmXinu/FanFicFare) + [Calibre](https://calibre-ebook.com) | Windows, macOS, Linux | Downloading from many fanfiction sites and managing the EPUBs |
-| [CO3](https://github.com/tbvns/CO3) | Android | An AO3 reader app |
-| [Fanficly](https://github.com/yennster/fanficly) | iPhone, iPad, Mac, Windows | An AO3 reader app |
-| [BookStash](https://github.com/eirthae/bookstash) | Android | An offline library for AO3 and other web fiction |
+| Tool | Platform | Kind | Gets works from |
+|---|---|---|---|
+| **ao3-nook** | Windows, macOS, Linux | Offline reader | Files you downloaded from AO3 |
+| [KOReader](https://koreader.rocks) + [AO3Downloader](https://github.com/IntrovertedMage/AO3Downloader.koplugin) | Kindle, Kobo, other e-readers, Android | Offline reader, with an AO3 client plugin | AO3 |
+| [FanFicFare](https://github.com/JimmXinu/FanFicFare) + [Calibre](https://calibre-ebook.com) | Windows, macOS, Linux | Downloader and e-book manager | AO3 and many other fanfiction sites |
+| [CO3](https://github.com/tbvns/CO3) | Android | AO3 client | AO3 |
+| [Fanficly](https://github.com/yennster/fanficly) | iPhone, iPad, Mac, Windows | AO3 client | AO3 |
+| [BookStash](https://github.com/eirthae/bookstash) | Android | Offline reader, with a downloader | AO3 and other web fiction sites |
 
 ## Design
 
@@ -82,7 +82,7 @@ See [docs/design.md](docs/design.md).
 
 ## License
 
-GPL-3.0-or-later. See [LICENSE](LICENSE). Versions up to 0.7.0 were released under MIT.
+GPL-3.0-or-later. See [LICENSE](LICENSE).
 
 The stories in `demo/` are in the public domain. Their tags and AO3 links are made up.
 
