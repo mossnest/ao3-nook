@@ -1413,6 +1413,11 @@ mod tests {
         );
         assert!(first.contains("Chapter 1: Example Beginning"), "{first}");
         assert!(first.contains("Chapters (3)"), "{first}");
+        // The script keeps your place by the AO3 work ID, which `reset` does not change.
+        assert!(
+            first.contains(r#"<article class="reader" data-work="100002" data-chapter="1">"#),
+            "{first}"
+        );
         assert!(first.contains(r#"rel="next" href="/works/3/2""#), "{first}");
         assert!(!first.contains(r#"rel="prev""#), "{first}");
         assert!(!first.contains("Placeholder end notes."), "{first}");

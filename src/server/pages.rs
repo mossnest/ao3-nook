@@ -550,7 +550,7 @@ pub fn work(
         Some(look),
         &work.title,
         html! {
-            article class="reader" {
+            article class="reader" data-work=(work.ao3_id) data-chapter=(position) {
                 header class="work-header" {
                     h1 { (work.title) }
                     p class="byline" {

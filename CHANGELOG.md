@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Each work remembers, in your browser, where you stopped reading: the same chapter opens at the same place, and its first chapter links to "Continue from" there.
+
 ## [0.8.0] - 2026-12-23
 
 ### Added

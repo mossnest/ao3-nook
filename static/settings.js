@@ -1,7 +1,8 @@
 // Picking a theme in the Appearance panel saves it and switches without a reload.
 // Without this script the form posts and the page comes back. The theme editor's
 // preview follows the form.
-// It also focuses Search on `/`, and turns pages and chapters with the arrow keys.
+// It also focuses Search on `/`, turns pages and chapters with the arrow keys,
+// and remembers where you stopped reading each work.
 (() => {
   document.addEventListener("DOMContentLoaded", () => {
     const themes = document.querySelector("form.themes");
@@ -59,7 +60,53 @@
       button.disabled = true;
       button.textContent = "Indexing…";
     });
+
+    const reader = document.querySelector("article.reader");
+    if (reader) resume(reader);
   });
+
+  // Each work remembers, in this browser, the chapter and how far into its text
+  // you read. The key is the AO3 work ID, which `reset` does not change.
+  function resume(reader) {
+    const key = `ao3-nook:read:${reader.dataset.work}`;
+    const chapter = Number(reader.dataset.chapter);
+    const content = reader.querySelector(".reader-content");
+    const top = () => content.getBoundingClientRect().top + scrollY;
+    let saved = null;
+    try {
+      saved = JSON.parse(localStorage.getItem(key));
+    } catch {}
+
+    // A reload or Back already restores the scroll, and a link to an anchor has its own place.
+    const navigation = performance.getEntriesByType("navigation")[0];
+    const fresh = navigation?.type === "navigate" && !location.hash;
+    if (saved?.chapter === chapter && fresh) {
+      scrollTo(0, top() + saved.at * content.offsetHeight);
+    } else if (saved && saved.chapter > 1 && chapter === 1) {
+      const name = reader.querySelectorAll(".chapter-list li a")[saved.chapter - 1]?.textContent;
+      const link = document.createElement("a");
+      link.href = `/works/${location.pathname.split("/")[2]}/${saved.chapter}`;
+      link.textContent = `Continue from ${name || `Chapter ${saved.chapter}`} →`;
+      const note = document.createElement("p");
+      note.className = "continue";
+      note.append(link);
+      reader.prepend(note);
+    }
+
+    // Only once the text is reached, so a glance at the first chapter's header
+    // does not replace a place further on.
+    let timer;
+    const save = () => {
+      const at = (scrollY - top()) / content.offsetHeight;
+      if (at <= 0) return;
+      localStorage.setItem(key, JSON.stringify({ chapter, at: Math.min(at, 1) }));
+    };
+    addEventListener("scroll", () => {
+      clearTimeout(timer);
+      timer = setTimeout(save, 300);
+    });
+    addEventListener("pagehide", save);
+  }
 
   // `/` focuses Search. ← and → follow the pager, or the chapter links, when not editing a field.
   document.addEventListener("keydown", (event) => {

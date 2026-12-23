@@ -26,6 +26,14 @@ A work with one chapter has none. Otherwise the top has a closed "Chapters (N)" 
 
 A chapter with no title is called "Chapter N", in the list and above its text.
 
+### Where you stopped
+
+The script remembers, for each work, the chapter you were reading and how far into its text, in the browser's `localStorage`. The key is the AO3 work ID, so `reset` and a moved file do not lose it. Nothing is sent to the server, so another browser has its own places.
+
+- Opening that chapter again scrolls back to the same place. A reload, Back, or a link to an anchor keeps the browser's own scroll.
+- Opening the first chapter of a work you left further on adds a "Continue from …" link at the top, to that chapter.
+- The place is saved only once you scroll into the text, so a look at the first chapter's header and summary keeps the place further on.
+
 ## Appearance
 
 A panel in the header, opened with `Aa`, lists the themes: the built-in ones, Snow (the default), AO3, Moss, Paper, Sepia, Night, and Nest, then your own. The one in use is marked. Picking one saves its name as `theme` in `config.toml`, so it is the same in every browser and after a change of port. "Edit themes" opens the Themes page.
@@ -71,3 +79,4 @@ To share a theme or keep it, "Copy as TOML" in the editor shows the saved theme 
 6. The first chapter has no Previous, the last has no Next, and a one-chapter work has no links.
 7. The Index button on Manage is disabled and says Indexing… until the page comes back.
 8. A work that is not in English: the browser's translator (Firefox and Chrome) offers to translate it from its language.
+9. Scroll partway into a chapter, open the library, then the same chapter again: it comes back to the same place. Open the work from the library: its first chapter links to "Continue from" that chapter. A reload keeps the browser's own scroll.

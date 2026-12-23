@@ -270,6 +270,7 @@ dl.work-tags dd { margin: 0; }
 .chapter-list summary { cursor: pointer; color: var(--muted); }
 .chapter-list ol { margin: 0.5rem 0 0; padding-left: 1.5rem; }
 .chapter-list [aria-current] { font-weight: 600; }
+.continue { margin: 0 0 1rem; text-align: center; font-family: system-ui, sans-serif; }
 
 /* ---- Manage ---- */
 

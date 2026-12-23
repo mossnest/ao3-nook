@@ -433,6 +433,7 @@ pub struct WorkItem {
 #[derive(Debug)]
 pub struct Work {
     pub id: i64,
+    pub ao3_id: i64,
     pub title: String,
     pub author: String,
     pub summary: String,
@@ -757,25 +758,26 @@ pub fn work_tags(conn: &Connection, work_id: i64) -> Result<Vec<TagRef>> {
 pub fn get_work(conn: &Connection, work_id: i64) -> Result<Option<Work>> {
     let work = conn
         .query_row(
-            "SELECT id, title, author, summary, source_url,
+            "SELECT id, ao3_id, title, author, summary, source_url,
                     published, updated, language, words, chapters, author_notes, end_notes, path
              FROM works WHERE id = ?1",
             [work_id],
             |row| {
                 Ok(Work {
                     id: row.get(0)?,
-                    title: row.get(1)?,
-                    author: row.get(2)?,
-                    summary: row.get(3)?,
-                    source_url: row.get(4)?,
-                    published: row.get(5)?,
-                    updated: row.get(6)?,
-                    language: row.get(7)?,
-                    words: row.get(8)?,
-                    chapters: row.get(9)?,
-                    author_notes: row.get(10)?,
-                    end_notes: row.get(11)?,
-                    path: row.get(12)?,
+                    ao3_id: row.get(1)?,
+                    title: row.get(2)?,
+                    author: row.get(3)?,
+                    summary: row.get(4)?,
+                    source_url: row.get(5)?,
+                    published: row.get(6)?,
+                    updated: row.get(7)?,
+                    language: row.get(8)?,
+                    words: row.get(9)?,
+                    chapters: row.get(10)?,
+                    author_notes: row.get(11)?,
+                    end_notes: row.get(12)?,
+                    path: row.get(13)?,
                 })
             },
         )
