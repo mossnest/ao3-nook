@@ -5,7 +5,6 @@ A small, fast, offline reader for the AO3 works you have downloaded as HTML or E
 ## Features
 
 - **small and simple**: one file of about 3 MB with the web interface built in. Nothing to install, no account, and no internet connection needed.
-- **made for AO3 downloads**: reads AO3's HTML and EPUB files with their tags, summaries, notes, and chapters.
 - **fast**: indexes 10,000 works in about 3 seconds. Indexing again reads only the files that changed.
 - **AO3-style browsing**: search, filter by rating, and browse by author, fandom, relationship, character, and tag. Each work shows AO3's rating, warning, category, and complete symbols.
 - **comfortable reading**: one chapter per page, with keyboard shortcuts to turn pages and a chapter list.
